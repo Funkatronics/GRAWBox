@@ -44,3 +44,6 @@ local.properties
 *.rdc
 captures/
 __pycache__/
+
+# Downloaded by launcher/fetch_fonts.ps1
+launcher/fonts/
