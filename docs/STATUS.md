@@ -157,7 +157,8 @@ Updated 2026-11-27. "WARP" is the software GPU used for automated runs; "tester"
 ## Toolchain and tests
 
 - Portable in the ignored `.tools/`: SDK 0.11.0, LLVM 22.1.8 (22 or newer is required), CMake 3.31.8, Ninja 1.13.1. Also Python
-  3.13, Visual Studio 2026 C++ tools, Windows SDK 26100, and Rust for the launcher.
+  3.13 through uv (`.python-version`; run the tools from the repository root with `uv run python -I tools/...`), Visual Studio 2026 C++ tools
+  (full or Build Tools), Windows SDK 26100, and Rust for the launcher.
 - `tools/build.ps1 -Game graw1|graw2`; `tools/smoke.ps1` runs a build under WARP with a pad script and captures;
   `tools/package_test.ps1` makes a private test folder.
 - Scripted presses are lost or late at low frame rates: hold them for seconds. A GRAW 2 save makes runs start in gameplay.

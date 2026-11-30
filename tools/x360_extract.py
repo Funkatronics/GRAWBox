@@ -1,7 +1,7 @@
 """Read a player's own Xbox 360 disc image (XDVDFS) or title update (STFS LIVE/PIRS/CON).
 
-    python -I tools/x360_extract.py list <image or package>
-    python -I tools/x360_extract.py extract <image or package> <output folder>
+    uv run python -I tools/x360_extract.py list <image or package>
+    uv run python -I tools/x360_extract.py extract <image or package> <output folder>
 
 The input is only ever read. Output must go to an untracked folder.
 """

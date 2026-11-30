@@ -1,9 +1,9 @@
 """Refuse commits that would publish game files, generated code, secrets or personal details.
 
-    python -I tools/check_commit.py              check what is staged
-    python -I tools/check_commit.py --all        check every tracked file
-    python -I tools/check_commit.py --message F  check a commit message file
-    python -I tools/check_commit.py --install    install the Git hooks for this clone
+    uv run python -I tools/check_commit.py              check what is staged
+    uv run python -I tools/check_commit.py --all        check every tracked file
+    uv run python -I tools/check_commit.py --message F  check a commit message file
+    uv run python -I tools/check_commit.py --install    install the Git hooks for this clone
 
 Private words (names, host names) go one per line in .git/private-words, which Git never tracks.
 """
@@ -20,7 +20,7 @@ ALLOWED_SUFFIXES = {
     ".cpp", ".cc", ".c", ".h", ".hpp", ".inl", ".java", ".kt", ".kts", ".gradle", ".xml",
     ".hlsl", ".glsl", ".rc", ".in", ".diff", ".patch", ".svg", ".properties", ".rs", ".lock",
 }
-ALLOWED_NAMES = {"LICENSE", "NOTICE", ".gitignore", ".gitattributes", "CMakeLists.txt"}
+ALLOWED_NAMES = {"LICENSE", "NOTICE", ".gitignore", ".gitattributes", "CMakeLists.txt", ".python-version"}
 BLOCKED_PARTS = {"private", "generated", "assets", "game", "out", "build", ".tools", "captures",
                  "title-updates", "logs"}
 BLOCKED_MAGIC = {

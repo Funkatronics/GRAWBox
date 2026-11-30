@@ -1,6 +1,6 @@
 """Find functions of one generated program in another by their instruction shape.
 
-    python -I tools/match_functions.py <generated A> <generated B> <address in A> [...]
+    uv run python -I tools/match_functions.py <generated A> <generated B> <address in A> [...]
 
 Each function is reduced to its instruction sequence with branch targets and address halves removed.
 Exact matches are listed first, then the closest ones by shared instruction trigrams. Reads only
