@@ -16,6 +16,7 @@ generated/
 # Build output
 build/
 out/
+target/
 *.apk
 *.aab
 *.obj

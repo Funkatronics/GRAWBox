@@ -67,7 +67,9 @@ Copy-Item (Join-Path $target 'release\GRAWBox.exe') $stage
 Copy-Item LICENSE, README.md $stage
 Copy-Item launcher\fonts\OFL.txt (Join-Path $stage 'OFL-Rajdhani.txt')
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-$crt = Get-ChildItem "$(& $vswhere -latest -property installationPath)\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" -Directory |
+$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vs) { Fail 'no Visual Studio or Build Tools install with the C++ tools found' }
+$crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" -Directory |
     Sort-Object FullName | Select-Object -Last 1
 if (-not $crt) { Fail 'no Visual C++ redistributable files found' }
 foreach ($game in 'graw1', 'graw2') {
