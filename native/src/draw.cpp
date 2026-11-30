@@ -299,6 +299,27 @@ bool OverlayIs16x9(const DrawState& s, float& k) {
   return true;
 }
 
+// A 3D view drawn into part of the 1280-wide picture (GRAW 2's tactical map: 768x598 at 512,64)
+// would come out stretched across by the present like the rest. Its viewport is narrowed by k
+// instead, about its outer edge, so it keeps its shape and stays against the side it is on, where
+// the map's backdrop (drawn outside the viewport, still stretched) meets it. The stretched HUD
+// leaves it stretched. `x` and `width` are guest pixels.
+bool SqueezeViewport(const DrawState& s, float& x, float& width) {
+  static const float k = [] {
+    const double aspect = REXCVAR_GET(graw_native_aspect);
+    return aspect > 16.0 / 9.0 + 0.01 ? float(16.0 / 9.0 / aspect) : 1.0f;
+  }();
+  static const std::string layout = REXCVAR_GET(graw_native_hud_layout);
+  if (k == 1.0f || layout == "stretched") return false;
+  if ((s.regs[XE_GPU_REG_RB_SURFACE_INFO] & 0x3FFF) != 1280) return false;
+  // Part of the picture: not the full width, nor the GUI's huge viewport, nor a small effect.
+  if (width >= 1280.0f || width < 128.0f || x < 0.0f || x + width > 1280.0f) return false;
+  const float anchor = x + 0.5f * width >= 640.0f ? x + width : x;
+  x = anchor + (x - anchor) * k;
+  width *= k;
+  return true;
+}
+
 // The GUI nodes the game is drawing, outermost first (grawbox_native_gui_node), on its drawing
 // thread.
 thread_local std::vector<uint32_t> t_gui_nodes;
@@ -3411,9 +3432,11 @@ void DrawRenderer::Impl::Draw(const DrawState& s, const DrawPrep* prep) {
   // Fixed-function state, in the targets' host pixels: the guest's pixels times the draw
   // resolution scale. The NDC transform (system constants) stays the guest's.
   const uint32_t res_scale = r.render_targets().scale();
-  D3D12_VIEWPORT viewport = {float(vp.xy_offset[0] * res_scale),
+  float vp_x = float(vp.xy_offset[0]), vp_width = float(vp.xy_extent[0]);
+  SqueezeViewport(s, vp_x, vp_width);
+  D3D12_VIEWPORT viewport = {vp_x * res_scale,
                              float(vp.xy_offset[1] * res_scale),
-                             float(vp.xy_extent[0] * res_scale),
+                             vp_width * res_scale,
                              float(vp.xy_extent[1] * res_scale),
                              vp.z_min,
                              vp.z_max};

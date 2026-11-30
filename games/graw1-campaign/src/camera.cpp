@@ -43,7 +43,9 @@ float LoadFloat(const uint8_t* base, uint32_t address) {
 
 REX_EXTERN(__imp__sub_8212B298);
 REX_HOOK_RAW(sub_8212B298) {
-  if (static_cast<uint32_t>(ctx.lr) == 0x82181FEC) {
+  // Only views of the whole picture (their own aspect 16:9): the tactical map's, in part of it
+  // (768x598), keeps its own; the renderer narrows its viewport instead (SqueezeViewport).
+  if (static_cast<uint32_t>(ctx.lr) == 0x82181FEC && std::fabs(ctx.f2.f64 - 16.0 / 9.0) < 0.01) {
     static const double scale = grawbox::Settings().field_of_view.Get() / 100.0;
     if (scale != 1.0) {
       const double half = LoadFloat(base, 0x8209AE90);
