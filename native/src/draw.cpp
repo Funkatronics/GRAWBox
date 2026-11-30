@@ -337,13 +337,13 @@ static uint32_t LoadBE32(const uint8_t* p) {
 // c1 = (0, -2/720, 0, 1)), which the game hook narrows by k = 16:9 over the aspect so they keep
 // their shape in the middle 16:9.
 //
-// The 16:9 HUD is mapped onto the wide picture across: x goes to 640 + (x - 640) / k. The HUD's
-// big pieces (the frame, its bars with what is drawn on them, overlays) are stretched that way,
-// corner by corner; everything else keeps its shape and has its outer edge (toward the side of
-// the picture it is on) put where the map puts it, so it stays where it was on the pieces around
-// it (GRAW 2's Cross-Com under the bend of the top bar, GRAW 1's within the frame) and holds still
-// while it grows or types in from that edge. A piece over the middle moves by its middle, and not
-// at all when that is under 4 pixels.
+// The 16:9 HUD moves out with the sides of the wide picture: each side by 640 / k - 640 pixels.
+// The HUD's big pieces (the frame, its bars with what is drawn on them, overlays) go corner by
+// corner with the side each corner is on, so what crosses the middle stretches and the rest keeps
+// its shape; everything else keeps its shape and moves with the side its middle is on, so it stays
+// where it was on the pieces around it (GRAW 2's Cross-Com under the bend of the top bar, GRAW 1's
+// ammo beside its fire rate) and holds still while it grows or types in. A piece about centred
+// (over the middle, its middle within 64 pixels of it) stays.
 //
 // Menus (the front end, the pause menu) keep the game's centred layout: the title hooks report a
 // frame that draws a menu button or list (grawbox_native_gui_menu).
@@ -438,6 +438,17 @@ class HudEdges {
     const uint32_t base = (vf.address << 2) + first * stride, bytes = s.count * stride;
     uint8_t* v = membase + base;
     const std::vector<uint32_t>& path = t_gui_nodes;
+    // A node holding another item than before is another element (its address reused): what it
+    // drew before is not kept.
+    if (s.guest_base)
+      for (const uint32_t node : path) {
+        const uint32_t item = LoadBE32(s.guest_base + node + 8);
+        auto [it, added] = items_.try_emplace(node, item);
+        if (!added && it->second != item) {
+          it->second = item;
+          kept_.erase(node);
+        }
+      }
     if (auto it = moved_.find(base);
         it != moved_.end() && it->second.hash == XXH3_64bits(v, bytes)) {
       for (const Box& bx : it->second.boxes) Note(path, bx);
@@ -617,8 +628,10 @@ class HudEdges {
         it->second.last = frame_index_;
       }
     }
-    if (frame_index_ % 60 == 0)
+    if (frame_index_ % 60 == 0) {
       std::erase_if(kept_, [this](const auto& e) { return frame_index_ - e.second.last > kForget; });
+      if (items_.size() > kMaxNodes) items_.clear();
+    }
   }
 
  private:
@@ -698,20 +711,20 @@ class HudEdges {
     a.y1 = std::max(a.y1, b.y1);
   }
 
-  // Where x goes on the wide picture.
-  static float Wide(float x, float k) { return 640.0f + (x - 640.0f) / k; }
-  // The move of a piece keeping its shape: its outer edge (the one toward the side of the picture
-  // it is on) goes where the map puts it; a piece over the middle, its middle. Pieces grow or type
-  // in from that edge (GRAW 2's ammo panel from its right, GRAW 1's location text from its left), so
-  // it holds still while they animate in, where their middle would move.
-  // A piece about centred (its move under 4 pixels: centred text typing in, whose middle wobbles)
-  // stays.
+  // How far the picture's sides moved out: 640 / k - 640 pixels each way.
+  static float Side(float k) { return std::round(640.0f / k - 640.0f); }
+  // Where a stretched piece's corner goes: with its side of the picture, so a bar over the middle
+  // stretches and a bar (or a bend in one) on one side moves with the pieces beside it.
+  static float Wide(float x, float k) { return x + (x < 640.0f ? -Side(k) : Side(k)); }
+  // The move of a piece keeping its shape: with the side of the picture its middle is on, as far
+  // as that side moved, so pieces beside each other (GRAW 1's ammo and fire rate boxes, GRAW 2's
+  // weapon and its label) keep their places on each other as at 16:9, and a piece growing or
+  // typing in holds still. A piece about centred (over the middle, its middle within 64 pixels of
+  // it: centred text, whose middle wobbles as it types in) stays.
   static float Shift(const Box& b, float k) {
-    const float anchor = b.x1 <= 640 ? float(b.x0)
-                         : b.x0 >= 640 ? float(b.x1)
-                                       : 0.5f * float(b.x0 + b.x1);
-    const float shift = std::round(Wide(anchor, k) - anchor);
-    return b.x0 < 640 && b.x1 > 640 && std::fabs(shift) < 4.0f ? 0.0f : shift;
+    const float middle = 0.5f * float(b.x0 + b.x1);
+    if (b.x0 < 640 && b.x1 > 640 && std::fabs(middle - 640.0f) < 64.0f) return 0.0f;
+    return middle < 640.0f ? -Side(k) : Side(k);
   }
   // Whether `b` moves as one piece (narrower than 400 pixels), and its move.
   static bool Place(const Box& b, float k, float* shift) {
@@ -787,6 +800,7 @@ class HudEdges {
   };
   static constexpr uint64_t kForget = 600;
   std::unordered_map<uint32_t, Kept> kept_;
+  std::unordered_map<uint32_t, uint32_t> items_;  // each node's item (node + 8) when last drawn
   std::unordered_map<uint32_t, std::vector<Box>> leaf_quads_;  // this frame's, by last node
   std::unordered_map<uint32_t, std::vector<Box>> last_leaf_quads_;  // the last frame's
   std::vector<Placed> placed_, last_placed_;  // pieces placed whole, this frame and the last
