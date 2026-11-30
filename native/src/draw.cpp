@@ -643,7 +643,9 @@ struct DrawRenderer::Impl : GuestMemoryMirror::Sink {
     kDebugNoDepthBias = 64,
     kDebugOnlyListed = 128,  // issue only the draws the hashes select
     kDebugSnapshots = 256,   // snap_pending (below)
+    kDebugDiffDraws = 512,   // while set: a line per draw in <capture dir>\draw-diff.txt (DiffDraw)
   };
+  std::FILE* draw_diff = nullptr;
   uint32_t debug_mask = 0, debug_max_draws = 0, frame_draws = 0, debug_poll = 0;
   uint32_t debug_skip_from = 0, debug_skip_to = 0;
   std::string debug_path;  // empty without --graw_native_capture_dir: not polled
@@ -2910,6 +2912,33 @@ void DrawRenderer::Impl::Draw(const DrawState& s, const DrawPrep* prep) {
     PackFloats(cb_float_ps, ps, s.regs, XE_GPU_REG_SHADER_CONSTANT_256_X);
   }
   profile::Mark(profile::kPack);
+  if (draw_diff) {
+    // Debug (kDebugDiffDraws): what this draw reads, hashed, to find the one draw of a frame that
+    // differs from the same draw in the frames around it (paused scenes repeat). Vertex ranges are
+    // hashed up to 1 MB, from the draw's first vertex for unindexed draws.
+    uint64_t vertices = 0;
+    const Shader::ConstantRegisterMap& vmap = vs->constant_register_map();
+    for (uint32_t w = 0; w < 3; ++w)
+      for (uint32_t bits = vmap.vertex_fetch_bitmap[w]; bits; bits &= bits - 1) {
+        const xenos::xe_gpu_vertex_fetch_t vf =
+            regs.GetVertexFetch(w * 32 + uint32_t(std::countr_zero(bits)));
+        const uint64_t address = uint64_t(vf.address) << 2;
+        const uint64_t size = std::min<uint64_t>(uint64_t(vf.size) << 2, 1u << 20);
+        if (address + size <= (uint64_t(512) << 20))
+          vertices = XXH3_64bits_withSeed(membase + address, size, vertices ^ address);
+      }
+    const uint64_t indices =
+        s.indexed && uint64_t(s.index_address) + count * (s.index_32bit ? 4u : 2u) <= (uint64_t(512) << 20)
+            ? XXH3_64bits(membase + s.index_address, count * (s.index_32bit ? 4u : 2u))
+            : 0;
+    std::fprintf(draw_diff, "%llu %u %016llX %016llX %u %u %016llX %016llX %016llX %016llX\n",
+                 (unsigned long long)r.frame_index(), draw_index,
+                 (unsigned long long)vs->ucode_data_hash(),
+                 ps ? (unsigned long long)ps->ucode_data_hash() : 0ull, s.primitive, count,
+                 (unsigned long long)vertices, (unsigned long long)indices,
+                 (unsigned long long)XXH3_64bits(cb_float_vs.last, cb_float_vs.size),
+                 (unsigned long long)XXH3_64bits(cb_float_ps.last, cb_float_ps.size));
+  }
 
   // Vertex data and indices into shared memory (made by Prepare with `prep`).
   const uint32_t index_bytes = count * (s.index_32bit ? 4u : 2u);
@@ -3375,6 +3404,14 @@ void DrawRenderer::EndFrame(uint64_t completed_fence) {
       impl_->draw_log_left = uint32_t(std::max(REXCVAR_GET(graw_native_draw_log_frames), 1));
     if (set(Impl::kDebugSnapshots))
       impl_->snap_pending = hash_count ? (1u << hash_count) - 1 : 1u << 31;
+    // Held: draw-diff.txt is written while the bit is set (appended to across settings).
+    if ((mask & Impl::kDebugDiffDraws) && !impl_->draw_diff) {
+      const std::filesystem::path dir(REXCVAR_GET(graw_native_capture_dir));
+      impl_->draw_diff = std::fopen((dir / "draw-diff.txt").string().c_str(), "a");
+    } else if (!(mask & Impl::kDebugDiffDraws) && impl_->draw_diff) {
+      std::fclose(impl_->draw_diff);
+      impl_->draw_diff = nullptr;
+    }
     impl_->debug_mask = mask;
     impl_->mirror.upload_every_draw.store(mask & Impl::kDebugUploadEveryDraw, std::memory_order_relaxed);
     impl_->debug_max_draws = max_draws;
