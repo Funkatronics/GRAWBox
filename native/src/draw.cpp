@@ -2914,32 +2914,55 @@ void DrawRenderer::Impl::Draw(const DrawState& s, const DrawPrep* prep) {
   profile::Mark(profile::kPack);
   if (draw_diff) {
     // Debug (kDebugDiffDraws): what this draw reads, hashed, to find the one draw of a frame that
-    // differs from the same draw in the frames around it (paused scenes repeat). Each vertex fetch
-    // and the indices are hashed from their start, up to 1 MB.
-    uint64_t vertices = 0;
-    const Shader::ConstantRegisterMap& vmap = vs->constant_register_map();
-    for (uint32_t w = 0; w < 3; ++w)
-      for (uint32_t bits = vmap.vertex_fetch_bitmap[w]; bits; bits &= bits - 1) {
-        const xenos::xe_gpu_vertex_fetch_t vf =
-            regs.GetVertexFetch(w * 32 + uint32_t(std::countr_zero(bits)));
-        const uint64_t address = uint64_t(vf.address) << 2;
-        const uint64_t size = std::min<uint64_t>(uint64_t(vf.size) << 2, 1u << 20);
-        if (address + size <= (uint64_t(512) << 20))
-          vertices = XXH3_64bits_withSeed(membase + address, size, vertices ^ address);
+    // differs from the same draw in the frames around it (paused scenes repeat): the indices (up to
+    // 1 MB), and in each vertex binding the vertices they reach (the lowest to the highest index,
+    // plus the index offset; unindexed, the first `count`), up to 4 MB.
+    constexpr uint64_t kGuestEnd = uint64_t(512) << 20;
+    const uint64_t offset = s.regs[XE_GPU_REG_VGT_INDX_OFFSET];
+    uint64_t lo = 0, hi = count ? count - 1 : 0, indices = 0;
+    if (s.indexed) {
+      const uint32_t width = s.index_32bit ? 4u : 2u;
+      const uint64_t size = std::min<uint64_t>(uint64_t(count) * width, 1u << 20);
+      if (uint64_t(s.index_address) + size <= kGuestEnd) {
+        const uint8_t* p = membase + s.index_address;
+        indices = XXH3_64bits(p, size);
+        lo = UINT64_MAX;
+        hi = 0;
+        for (uint64_t i = 0; i < size / width; ++i) {
+          const uint8_t* q = p + i * width;
+          const uint64_t v = width == 4 ? uint64_t(q[0]) << 24 | q[1] << 16 | q[2] << 8 | q[3]
+                                        : uint64_t(q[0] << 8 | q[1]);
+          lo = std::min(lo, v);
+          hi = std::max(hi, v);
+        }
+        if (lo > hi) lo = hi = 0;
       }
-    const uint64_t index_size =
-        std::min<uint64_t>(uint64_t(count) * (s.index_32bit ? 4u : 2u), 1u << 20);
-    const uint64_t indices =
-        s.indexed && uint64_t(s.index_address) + index_size <= (uint64_t(512) << 20)
-            ? XXH3_64bits(membase + s.index_address, index_size)
-            : 0;
-    std::fprintf(draw_diff, "%llu %u %016llX %016llX %u %u %016llX %016llX %016llX %016llX\n",
+    }
+    lo += offset;
+    hi += offset;
+    uint64_t vertices = 0;
+    for (const auto& b : vs->vertex_bindings()) {
+      const xenos::xe_gpu_vertex_fetch_t vf = regs.GetVertexFetch(b.fetch_constant);
+      const uint64_t stride = uint64_t(b.stride_words) * 4, base = uint64_t(vf.address) << 2;
+      const uint64_t end = std::min({(hi + 1) * stride, uint64_t(vf.size) << 2, lo * stride + (4u << 20)});
+      if (stride && lo * stride < end && base + end <= kGuestEnd)
+        vertices = XXH3_64bits_withSeed(membase + base + lo * stride, end - lo * stride,
+                                        vertices ^ base);
+    }
+    std::fprintf(draw_diff,
+                 "%llu %u %016llX %016llX %u %u %016llX %016llX %016llX %016llX %llu %llu ",
                  (unsigned long long)r.frame_index(), draw_index,
                  (unsigned long long)vs->ucode_data_hash(),
                  ps ? (unsigned long long)ps->ucode_data_hash() : 0ull, s.primitive, count,
                  (unsigned long long)vertices, (unsigned long long)indices,
                  (unsigned long long)XXH3_64bits(cb_float_vs.last, cb_float_vs.size),
-                 (unsigned long long)XXH3_64bits(cb_float_ps.last, cb_float_ps.size));
+                 (unsigned long long)XXH3_64bits(cb_float_ps.last, cb_float_ps.size),
+                 (unsigned long long)lo, (unsigned long long)hi);
+    // Where it draws: render targets, the first target's write mask, depth target and writes,
+    // the surface (pitch, MSAA, EDRAM base) and the first color target's format and base.
+    std::fprintf(draw_diff, "%u:%d:%X:%d:%u:%08X:%08X\n", key.num_rts, int(key.rtv[0]),
+                 key.rt[0].mask, int(key.dsv), key.depth_write,
+                 regs[XE_GPU_REG_RB_SURFACE_INFO], regs[XE_GPU_REG_RB_COLOR_INFO]);
   }
 
   // Vertex data and indices into shared memory (made by Prepare with `prep`).
