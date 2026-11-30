@@ -60,6 +60,12 @@ $scripts += @(
     @('NATIVE-4K-WIDE-DISPLAY-HUD-STRETCHED', 'native', 3, '--native.aspect_ratio=display --native.hud_layout=stretched'),
     @('NATIVE-4K-WIDE-DISPLAY-FOV-115', 'native', 3, '--native.aspect_ratio=display --native.field_of_view=115')
 )
+# Frame rate (#2): the games pace on the guest vblank; every millisecond unlocks them, up to the
+# display's refresh with VSync, or the machine's without.
+$scripts += @(
+    @('NATIVE-4K-UNLOCKED', 'native', 3, '--gpu.vsync=false'),
+    @('NATIVE-4K-UNLOCKED-NO-VSYNC', 'native', 3, '--gpu.vsync=false --native.vsync=false')
+)
 foreach ($s in $scripts) {
     $lines = @(
         '@echo off', 'cd /d "%~dp0"',

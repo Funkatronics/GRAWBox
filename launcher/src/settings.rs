@@ -35,6 +35,9 @@ pub struct Settings {
     pub scale: u32,
     pub fullscreen: bool,
     pub vsync: bool,
+    /// "60" (the games' own pace, on the 60 Hz guest vblank) or "unlocked" (vblank every
+    /// millisecond: as fast as the display allows with VSync, or the machine without).
+    pub frame_rate: String,
     /// Wait for shaders seen for the first time (no draws left out, can stutter).
     pub shader_wait: bool,
     /// Build the known shaders at start, before play.
@@ -67,6 +70,7 @@ impl Default for Settings {
             scale: 2,
             fullscreen: true,
             vsync: true,
+            frame_rate: "60".into(),
             shader_wait: true,
             prepare_shaders: true,
             field_of_view: 100,
@@ -165,6 +169,9 @@ impl Settings {
         if !["centered", "stretched"].contains(&&s.hud_layout[..]) {
             s.hud_layout = d.hud_layout.clone();
         }
+        if !["60", "unlocked"].contains(&&s.frame_rate[..]) {
+            s.frame_rate = d.frame_rate.clone();
+        }
         if !["auto", "controller", "keyboard"].contains(&&s.prompts[..]) {
             s.prompts = d.prompts;
         }
@@ -198,6 +205,8 @@ impl Settings {
             format!("--gpu.resolution_scale_x={}", self.scale),
             format!("--gpu.resolution_scale_y={}", self.scale),
             format!("--native.vsync={}", self.vsync),
+            // The games pace themselves on the guest vblank; every millisecond lets them run on.
+            format!("--gpu.vsync={}", self.frame_rate != "unlocked"),
             format!("--native.shader_wait={}", self.shader_wait),
             format!("--native.prepare_shaders={}", self.prepare_shaders),
             format!("--native.field_of_view={}", self.field_of_view),
@@ -281,6 +290,15 @@ mod tests {
         let s = Settings::parse("scale = 9\nhaze = 'soft'\nsharpness = nan\nunknown = 1").unwrap();
         assert_eq!((s.scale, &s.haze[..], s.sharpness), (3, "fixed", 0.0));
         assert!(Settings::parse("scale = 'x'").is_err());
+    }
+
+    #[test]
+    fn frame_rate() {
+        let args = |s: &Settings| s.arguments();
+        assert!(args(&Settings::default()).contains(&"--gpu.vsync=true".to_string()));
+        let s = Settings::parse("frame_rate = 'unlocked'").unwrap();
+        assert!(args(&s).contains(&"--gpu.vsync=false".to_string()));
+        assert_eq!(Settings::parse("frame_rate = '144'").unwrap().frame_rate, "60");
     }
 
     #[test]
