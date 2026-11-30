@@ -1,6 +1,31 @@
 # Status
 
-Updated 2026-11-27. "WARP" is the software GPU used for automated runs; "tester" is a person on a real GPU.
+Updated 2026-11-30. "WARP" is the software GPU automated runs used until 2026-11-29; "tester" is a person on a real
+GPU. Since 2026-11-30 automated runs use a real GPU too.
+
+## Real GPU runs (from 2026-11-30)
+
+- Findings from WARP runs (0.2 to 2 fps) are suspect where timing matters: frame cap, stalls, HUD and loading
+  behaviour, scripted input. Check them again before building on them.
+- Both games run at a steady 60 fps at 1280x720 in their first gameplay saves, the GPU about half busy. A Remote
+  Desktop session can hold presents to about 30 fps: measure frame rates on a local display.
+- Test runs: `tools/live.ps1` (start, press, shot, stop) drives a game step by step, a press at a time, with a capture
+  to decide the next; the autopilot driver reads presses from a file while the game runs. The timed pad scripts are
+  not used any more. Runs are at 1280x720 unless the work needs more, with `grawbox-recipes.bin` beside the program
+  (otherwise every shader compiles when first drawn) and a cache folder.
+- Renderer options come from `GRAWBOX_<NAME>` in the environment (`GRAWBOX_NATIVE_HUD_TRACE`,
+  `GRAWBOX_NATIVE_CAPTURE_DIR`), not the command line. `draw-debug.txt` in the capture folder takes a number: 16 logs
+  the next frame's draws.
+- The training saves don't show the whole HUD: the tutorials lock reload, prone, grenades and more until their part.
+  GRAW 1's helicopter save reaches the first mission's landing in about three minutes. The tac map does open in GRAW 2's
+  training.
+- **Pause flicker (#7) reproduced:** GRAW 1 after the landing, paused, one capture in 80 (35 s in) with violet streaks
+  across the sky; no alt-tab. Constant uploads are not kept across frames (`SyncListFrame`), so a stale upload is not
+  the cause. Next: compare each paused frame's draws with the last.
+- **Ultrawide HUD (#55) and tac map (#61):** open PRs waiting for a player test. HUD pieces move with their side of
+  the picture (640 / k - 640 pixels), menus stay centred (the games' menu button and list classes: GRAW 1 0x82001428
+  and 0x820007B8, GRAW 2 0x820A54C8 and 0x820A4DE8). The map is a 3D view in a 768x598 viewport at 512,64; its
+  viewport is narrowed instead of stretched, and only views of the whole picture get the wide aspect.
 
 ## Where it stands
 
@@ -159,9 +184,10 @@ Updated 2026-11-27. "WARP" is the software GPU used for automated runs; "tester"
 - Portable in the ignored `.tools/`: SDK 0.11.0, LLVM 22.1.8 (22 or newer is required), CMake 3.31.8, Ninja 1.13.1. Also Python
   3.13 through uv (`.python-version`; run the tools from the repository root with `uv run python -I tools/...`), Visual Studio 2026 C++ tools
   (full or Build Tools), Windows SDK 26100, and Rust for the launcher.
-- `tools/build.ps1 -Game graw1|graw2`; `tools/smoke.ps1` runs a build under WARP with a pad script and captures;
-  `tools/package_test.ps1` makes a private test folder.
-- Scripted presses are lost or late at low frame rates: hold them for seconds. A GRAW 2 save makes runs start in gameplay.
+- `tools/build.ps1 -Game graw1|graw2`; `tools/live.ps1` runs a build step by step with presses and captures
+  (`tools/smoke.ps1`, timed pad scripts under WARP, is kept for old runs); `tools/package_test.ps1` makes a private
+  test folder, `tools/snapshot.ps1` one from main. Saves make runs start near gameplay (GRAW 1 helicopter, GRAW 2
+  training).
 - `GRAWBOX_NATIVE_PROMPT_DUMP=<folder>` writes small textures, to find button prompts.
 
 ## Next
