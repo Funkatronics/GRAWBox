@@ -29,6 +29,11 @@ void Store32(uint8_t* base, uint32_t address, uint32_t value) {
   value = __builtin_bswap32(value);
   std::memcpy(base + address, &value, 4);
 }
+uint32_t Load32(const uint8_t* base, uint32_t address) {
+  uint32_t value;
+  std::memcpy(&value, base + address, 4);
+  return __builtin_bswap32(value);
+}
 float LoadFloat(const uint8_t* base, uint32_t address) {
   uint32_t value;
   std::memcpy(&value, base + address, 4);
@@ -59,6 +64,12 @@ REX_HOOK_RAW(sub_8212B298) {
 REX_EXTERN(__imp__sub_8234F9C8);
 REX_HOOK_RAW(sub_8234F9C8) {
   const uint32_t node = ctx.r3.u32;
+  // Menus have buttons (vtable 0x82001428: the front end's and the pause menu's) or a list (the
+  // save games' 0x820007B8); the HUD has neither. The renderer's HUD layout leaves menus alone.
+  if (const uint32_t item = Load32(base, node + 8)) {
+    const uint32_t vtable = Load32(base, item);
+    if (vtable == 0x82001428 || vtable == 0x820007B8) grawbox::GuiMenu();
+  }
   grawbox::GuiNode(node, true);
   __imp__sub_8234F9C8(ctx, base);
   grawbox::GuiNode(node, false);

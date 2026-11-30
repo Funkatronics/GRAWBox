@@ -8,8 +8,8 @@ with. Empty quads (spaces) are left out.
 Reports:
 - unstable: a quad at the same place in two frames in a row but moved differently (the HUD jumps);
 - off the map: a quad moved further from where the layout's map puts its middle than moving with
-  a piece narrower than 400 pixels allows (it moved with something far away; lines of text and
-  strips, moved by their middles, are left out);
+  a piece narrower than 400 pixels (by its outer edge) allows (it moved with something far away;
+  lines of text and strips are left out);
 - apart: an icon inside a box in the game's placement whose move differs from the box's.
 """
 import argparse
@@ -54,7 +54,8 @@ def main():
                 examples.setdefault(box, (a, sorted(before[box]), round(shift)))
 
     k = (16 / 9) / args.aspect
-    slack = (1 / k - 1) * 200 + 2  # a piece narrower than 400 pixels moves with its middle
+    # A piece narrower than 400 pixels moves with its outer edge, up to 400 pixels from a quad in it.
+    slack = (1 / k - 1) * 400 + 2
     off = collections.Counter()
     apart = collections.Counter()
     for frame in order:

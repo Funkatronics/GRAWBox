@@ -302,6 +302,8 @@ bool OverlayIs16x9(const DrawState& s, float& k) {
 // The GUI nodes the game is drawing, outermost first (grawbox_native_gui_node), on its drawing
 // thread.
 thread_local std::vector<uint32_t> t_gui_nodes;
+// A menu drawn this frame so far (grawbox_native_gui_menu).
+thread_local bool t_gui_menu = false;
 
 static uint32_t LoadBE32(const uint8_t* p) {
   uint32_t v;
@@ -316,15 +318,21 @@ static uint32_t LoadBE32(const uint8_t* p) {
 //
 // The 16:9 HUD is mapped onto the wide picture across: x goes to 640 + (x - 640) / k. The HUD's
 // big pieces (the frame, its bars with what is drawn on them, overlays) are stretched that way,
-// corner by corner; everything else keeps its shape and has its middle put where the map puts it,
-// so it stays where it was on the pieces around it (GRAW 2's Cross-Com under the bend of the top
-// bar, GRAW 1's within the frame).
+// corner by corner; everything else keeps its shape and has its outer edge (toward the side of
+// the picture it is on) put where the map puts it, so it stays where it was on the pieces around
+// it (GRAW 2's Cross-Com under the bend of the top bar, GRAW 1's within the frame) and holds still
+// while it grows or types in from that edge. A piece over the middle moves by its middle, and not
+// at all when that is under 4 pixels.
+//
+// Menus (the front end, the pause menu) keep the game's centred layout: the title hooks report a
+// frame that draws a menu button or list (grawbox_native_gui_menu).
 //
 // What moves as one piece comes from the games' GUI trees (an element, its parts, their pieces).
 // The title hook reports the nodes each draw is in (grawbox_native_gui_node), and a draw's quads
 // move with:
-// - the outermost node on its path narrower than 400 pixels (its box over the last frames, so a
-//   pulse or a slide does not change it): an icon, the ring around it and its label move alike;
+// - the outermost node on its path narrower than 400 pixels (all it drew while in use, so a pulse,
+//   a slide or a part shown for a moment does not change it): an icon, the ring around it and its
+//   label move alike;
 //   within a bigger piece placed whole (GRAW 2 draws an element's parts from several nodes), as
 //   that piece;
 // - tiles of a strip scrolled about the middle (GRAW 2's compass, the marks in its texture: two
@@ -351,7 +359,9 @@ class HudEdges {
       return aspect > 16.0 / 9.0 + 0.01 ? float(16.0 / 9.0 / aspect) : 1.0f;
     }();
     static const bool on = REXCVAR_GET(graw_native_hud_layout) == "edges";
-    if (!on || k == 1.0f || s.indexed) return {};
+    // Menus keep the game's centred layout: in a frame that draws one so far, and the frame after
+    // one (its parts drawn before its first button).
+    if (!on || k == 1.0f || s.indexed || t_gui_menu || menu_last_frame_) return {};
     // Vertices per element: a quad list's quads, a triangle list's pairs of triangles, a
     // rectangle list's rectangles; a strip is one element.
     uint32_t per = 0;
@@ -549,6 +559,8 @@ class HudEdges {
   // At the end of a frame, on Apply's thread: its node boxes join the last frames'.
   void EndFrame() {
     ++frame_index_;
+    menu_last_frame_ = t_gui_menu;
+    t_gui_menu = false;
     static const bool tracing = [this] {
       const std::string path = REXCVAR_GET(graw_native_hud_trace);
       if (!path.empty()) trace_ = std::fopen(path.c_str(), "w");
@@ -573,6 +585,19 @@ class HudEdges {
           it->second.quads = std::max(it->second.quads, info.quads);
         }
       }
+    // A node's box only grows while it is drawn: a part shown for a moment (during a reload)
+    // would otherwise move its piece's outer edge out and back. Unused for kForget frames, it is
+    // forgotten, as its address can come back as another screen's node.
+    for (auto& [node, info] : seen_) {
+      if (kept_.size() >= kMaxNodes && !kept_.contains(node)) continue;
+      auto [it, added] = kept_.try_emplace(node, Kept{info.box, frame_index_});
+      if (!added) {
+        Grow(it->second.box, info.box);
+        it->second.last = frame_index_;
+      }
+    }
+    if (frame_index_ % 60 == 0)
+      std::erase_if(kept_, [this](const auto& e) { return frame_index_ - e.second.last > kForget; });
   }
 
  private:
@@ -654,10 +679,18 @@ class HudEdges {
 
   // Where x goes on the wide picture.
   static float Wide(float x, float k) { return 640.0f + (x - 640.0f) / k; }
-  // The move of a piece keeping its shape: its middle goes where the map puts it.
+  // The move of a piece keeping its shape: its outer edge (the one toward the side of the picture
+  // it is on) goes where the map puts it; a piece over the middle, its middle. Pieces grow or type
+  // in from that edge (GRAW 2's ammo panel from its right, GRAW 1's location text from its left), so
+  // it holds still while they animate in, where their middle would move.
+  // A piece about centred (its move under 4 pixels: centred text typing in, whose middle wobbles)
+  // stays.
   static float Shift(const Box& b, float k) {
-    const float middle = 0.5f * float(b.x0 + b.x1);
-    return std::round(Wide(middle, k) - middle);
+    const float anchor = b.x1 <= 640 ? float(b.x0)
+                         : b.x0 >= 640 ? float(b.x1)
+                                       : 0.5f * float(b.x0 + b.x1);
+    const float shift = std::round(Wide(anchor, k) - anchor);
+    return b.x0 < 640 && b.x1 > 640 && std::fabs(shift) < 4.0f ? 0.0f : shift;
   }
   // Whether `b` moves as one piece (narrower than 400 pixels), and its move.
   static bool Place(const Box& b, float k, float* shift) {
@@ -710,6 +743,7 @@ class HudEdges {
   Node NodeOf(uint32_t node) const {
     Node out{kEmpty, 0};
     if (auto it = seen_.find(node); it != seen_.end()) out = it->second;
+    if (auto it = kept_.find(node); it != kept_.end()) Grow(out.box, it->second.box);
     if (auto it = frame_.find(node); it != frame_.end()) {
       Grow(out.box, it->second.box);
       out.quads = std::max(out.quads, it->second.quads);
@@ -726,11 +760,18 @@ class HudEdges {
   std::unordered_map<uint32_t, Node> frame_;  // this frame's nodes
   std::deque<std::unordered_map<uint32_t, Node>> history_;  // the last frames'
   std::unordered_map<uint32_t, Node> seen_;   // all of them
+  struct Kept {
+    Box box;        // all it drew while in use
+    uint64_t last;  // the last frame it was drawn in
+  };
+  static constexpr uint64_t kForget = 600;
+  std::unordered_map<uint32_t, Kept> kept_;
   std::unordered_map<uint32_t, std::vector<Box>> leaf_quads_;  // this frame's, by last node
   std::unordered_map<uint32_t, std::vector<Box>> last_leaf_quads_;  // the last frame's
   std::vector<Placed> placed_, last_placed_;  // pieces placed whole, this frame and the last
   std::unordered_map<uint32_t, float> node_shifts_, last_node_shifts_;  // their nodes' moves
   uint64_t frame_index_ = 0;
+  bool menu_last_frame_ = false;
   std::FILE* trace_ = nullptr;  // --graw_native_hud_trace
 };
 
@@ -3849,6 +3890,8 @@ void DrawRenderer::EndFrame(uint64_t completed_fence) {
 }
 
 }  // namespace graw::native
+
+GRAWBOX_NATIVE_API void grawbox_native_gui_menu() { graw::native::t_gui_menu = true; }
 
 GRAWBOX_NATIVE_API void grawbox_native_gui_node(uint32_t node, bool enter) {
   // Nodes past 64 deep are left off the path; `deeper` counts them so leaving one pops nothing.

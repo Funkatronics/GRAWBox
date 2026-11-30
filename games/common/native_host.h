@@ -68,6 +68,8 @@ bool HudCentered();
 void SetApp(rex::app::App* app);
 // The title's GUI drawing enters or leaves a node of its tree (grawbox_native_gui_node).
 void GuiNode(uint32_t node, bool enter);
+// The title's GUI drawing is in a menu this frame (grawbox_native_gui_menu).
+void GuiMenu();
 void Call(uint32_t function, PPCContext& ctx, uint8_t* base,
           void (*original)(PPCContext&, uint8_t*));
 

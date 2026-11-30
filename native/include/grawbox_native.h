@@ -65,5 +65,8 @@ GRAWBOX_NATIVE_API void grawbox_native_request_switch();
 // The game enters (true) or leaves (false) a node of its GUI tree on the drawing thread, so the
 // HUD's draws are known by the element they belong to (the HUD layout).
 GRAWBOX_NATIVE_API void grawbox_native_gui_node(uint32_t node, bool enter);
+// The game draws a menu (one of its buttons or lists) on the drawing thread: the HUD layout leaves
+// this frame and the next as the game placed them.
+GRAWBOX_NATIVE_API void grawbox_native_gui_menu();
 // Writes the next presented frame as a PNG to `utf8_path` (playtest reports).
 GRAWBOX_NATIVE_API void grawbox_native_request_screenshot(const char* utf8_path);
