@@ -33,7 +33,9 @@ foreach ($file in $files) {
 
 $llvm = Join-Path $tools 'llvm-22.1.8\bin'
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-$vs = & $vswhere -latest -property installationPath
+# Build Tools count too; -requires skips installs without the C++ tools.
+$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vs) { throw 'no Visual Studio or Build Tools install with the C++ tools found' }
 $ErrorActionPreference = 'Continue'
 & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
 $env:PATH = "$llvm;$tools\cmake\bin;$tools\ninja;$Sdk\bin;$env:PATH"
