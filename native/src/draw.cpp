@@ -2914,8 +2914,8 @@ void DrawRenderer::Impl::Draw(const DrawState& s, const DrawPrep* prep) {
   profile::Mark(profile::kPack);
   if (draw_diff) {
     // Debug (kDebugDiffDraws): what this draw reads, hashed, to find the one draw of a frame that
-    // differs from the same draw in the frames around it (paused scenes repeat). Vertex ranges are
-    // hashed up to 1 MB, from the draw's first vertex for unindexed draws.
+    // differs from the same draw in the frames around it (paused scenes repeat). Each vertex fetch
+    // and the indices are hashed from their start, up to 1 MB.
     uint64_t vertices = 0;
     const Shader::ConstantRegisterMap& vmap = vs->constant_register_map();
     for (uint32_t w = 0; w < 3; ++w)
@@ -2927,9 +2927,11 @@ void DrawRenderer::Impl::Draw(const DrawState& s, const DrawPrep* prep) {
         if (address + size <= (uint64_t(512) << 20))
           vertices = XXH3_64bits_withSeed(membase + address, size, vertices ^ address);
       }
+    const uint64_t index_size =
+        std::min<uint64_t>(uint64_t(count) * (s.index_32bit ? 4u : 2u), 1u << 20);
     const uint64_t indices =
-        s.indexed && uint64_t(s.index_address) + count * (s.index_32bit ? 4u : 2u) <= (uint64_t(512) << 20)
-            ? XXH3_64bits(membase + s.index_address, count * (s.index_32bit ? 4u : 2u))
+        s.indexed && uint64_t(s.index_address) + index_size <= (uint64_t(512) << 20)
+            ? XXH3_64bits(membase + s.index_address, index_size)
             : 0;
     std::fprintf(draw_diff, "%llu %u %016llX %016llX %u %u %016llX %016llX %016llX %016llX\n",
                  (unsigned long long)r.frame_index(), draw_index,
@@ -3418,6 +3420,7 @@ void DrawRenderer::EndFrame(uint64_t completed_fence) {
     impl_->debug_skip_from = skip_from;
     impl_->debug_skip_to = skip_to;
   }
+  if (impl_->draw_diff) std::fflush(impl_->draw_diff);  // a crash keeps the frames before it
   if (impl_->draw_log) {
     std::fclose(impl_->draw_log);
     impl_->draw_log = nullptr;
