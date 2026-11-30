@@ -7,9 +7,8 @@ with. Empty quads (spaces) are left out.
 
 Reports:
 - unstable: a quad at the same place in two frames in a row but moved differently (the HUD jumps);
-- off the map: a quad moved further from where the layout's map puts its middle than moving with
-  a piece narrower than 400 pixels (by its outer edge) allows (it moved with something far away;
-  lines of text and strips are left out);
+- off the map: a quad not moved as the layout's rule moves the piece it went with (its group box
+  in the trace), within 3 pixels (it moved with something else; strips are left out);
 - apart: an icon inside a box in the game's placement whose move differs from the box's.
 """
 import argparse
@@ -54,16 +53,24 @@ def main():
                 examples.setdefault(box, (a, sorted(before[box]), round(shift)))
 
     k = (16 / 9) / args.aspect
-    # A piece narrower than 400 pixels moves with its outer edge, up to 400 pixels from a quad in it.
-    slack = (1 / k - 1) * 400 + 2
+
+    def expected(group):
+        """The layout's move for a piece with this box (HudEdges::Shift)."""
+        middle = (group[0] + group[1]) / 2
+        if group[0] < 640 < group[1] and abs(middle - 640) < 64:
+            return 0
+        side = round(640 / k - 640)
+        return -side if middle < 640 else side
+
     off = collections.Counter()
     apart = collections.Counter()
     for frame in order:
         quads = frames[frame]
         for box, shift, stretched, group in quads:
-            centre = (box[0] + box[1]) / 2
-            line = group[3] - group[2] <= 64  # a line of text or a strip, moved by its middle
-            if not stretched and not line and abs(shift - (centre - 640) * (1 / k - 1)) > slack:
+            # Strips (two or more tiles 400 pixels or wider) stay; a placed node may keep last
+            # frame's move within 3 pixels.
+            strip = group[1] - group[0] >= 400 and shift == 0
+            if not stretched and not strip and abs(shift - expected(group)) > 3:
                 off[box] += 1
         # Containment: a small quad inside a bigger, unstretched one moves with it.
         boxes = [(b, s) for b, s, st, _ in quads if not st]
