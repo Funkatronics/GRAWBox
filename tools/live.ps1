@@ -75,7 +75,16 @@ switch ($Action) {
     'press' {
         $null = Get-Game
         if (-not $Line) { throw 'press needs -Line' }
-        Add-Content -LiteralPath $padFile -Value "0 $Line"
+        # The driver reads the file every 50 ms and can have it open: try again for a moment.
+        for ($try = 1; ; ++$try) {
+            try {
+                Add-Content -LiteralPath $padFile -Value "0 $Line" -ErrorAction Stop
+                break
+            } catch {
+                if ($try -ge 20) { throw }
+                Start-Sleep -Milliseconds 25
+            }
+        }
         "sent: $Line"
     }
     'shot' {

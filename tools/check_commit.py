@@ -51,7 +51,8 @@ def git(*arguments, binary=False):
 
 
 def private_words():
-    path = Path(git("rev-parse", "--git-path", "private-words").strip())
+    # The repository's own .git, also from a worktree (--git-path gives the worktree's folder).
+    path = Path(git("rev-parse", "--git-common-dir").strip()) / "private-words"
     if not path.is_file():
         sys.exit("check_commit: .git/private-words is missing; add one private word per line")
     words = [line.strip() for line in path.read_text("utf-8").splitlines() if line.strip()]
