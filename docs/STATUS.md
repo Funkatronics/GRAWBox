@@ -83,9 +83,11 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   A phone video (GRAW 1 training street, paused) shows single-frame vertex explosions from the screen centre: a
   yellow-green beam into the sky, a magenta polygon over the horizon. Not changed by hashing whole shaders (e48f150).
   GRAW 1 issues no LOAD_ALU_CONSTANT there. Parked until it can be tested at full speed on more systems.
-- **Locked at 60 fps** in both games, also with the guest vblank at 120 Hz or 1 kHz (`--gpu.vsync=false`). The games sleep in
-  1 to 10 ms steps on worker threads; the busiest untimed wait is at 0x82101798 (GRAW 2), about 60 a second. What it waits
-  for is not known yet. `REX_TRACE_WAITS=1` (local SDK change, not committed) logs waits by caller. WARP is too slow to measure.
+- **60 fps is the guest vblank** (#2, measured on a real GPU 2026-11-30): the games pace themselves on it, and with
+  `--gpu.vsync=false` (every millisecond) GRAW 2 ran at 115-160 fps and GRAW 1 at 175-195 fps, both keeping real time
+  (GRAW 2's training intro, GRAW 1's helicopter ride). The earlier "still 60 with a 1 kHz vblank" was the native present
+  blocking on a 60 Hz display (VSync on, or a composited window; window captures force composition). Launcher setting:
+  Frame rate 60 or Unlocked. Not yet checked at 120+: AI, physics, vehicles, input, a high refresh display.
 - **GRAW 1: shadow triangles in the air** by some barrels, seen in one run and not again; not on emulated then. Transient.
 - **One GRAW 1 squadmate loses weapon, outline and marker** together. Not frame rate or occlusion queries. graw360 #7.
 - **GRAW 1 world went mostly black** once, late in the first mission, on the emulated renderer. Cause not known.
