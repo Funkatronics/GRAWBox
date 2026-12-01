@@ -38,8 +38,9 @@
   Crate licenses checked; all permissive (self_cell taken under Apache-2.0). Windows only for now.
 - **2026-11-25, releases:** releases ship the built programs, as other recompiled ports do, with the launcher. Game files,
   assets, title updates and keys never ship; translated source is never committed. Owner's rule from the start.
-- **2026-11-30, tooling:** project tools live in `cargo xtask` (Rust, already needed for the launcher), with no Python or
-  PowerShell (issue #67). The launcher, the disc and title update reader (`x360/`) and `xtask/` share one workspace.
+- **2026-11-30, tooling:** project tools move to `cargo xtask` (Rust, already needed for the launcher). Python is gone,
+  PowerShell follows (issue #67). The launcher, the disc and title update reader (`x360/`) and `xtask/` share one
+  workspace.
 
 ## Releases are built locally
 
