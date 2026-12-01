@@ -33,9 +33,10 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   viewport is narrowed instead of stretched, and only views of the whole picture get the wide aspect.
 - **Also waiting for a player test:** frame rate setting, 60 or Unlocked (#65); GRAW 1 menu X and Y key caps (#73).
   The draw log for #7 (#64) is built and checked, left for the owner to merge.
-- **GRAW 1: leaving campaign mode hangs** on a black window (#74): the game asks to launch the front end, the SDK
-  terminates the title and never reports the exit, so its Restart / Exit prompt never shows. Quit game in the pause
-  menu is fine (back to the campaign menu). Where it should go is the owner's call.
+- **Leaving campaign mode (GRAW 1) or single player mode (GRAW 2) hangs** on a black window (#74): the game asks
+  to launch another title, the SDK terminates it and never reports the exit, so its Restart / Exit prompt never shows.
+  Quit game in the pause menu is fine. #80 restarts the program instead (back at the campaign or single player menu);
+  closing to the launcher would be one line per game. The owner picks.
 
 ## Where it stands
 
@@ -189,8 +190,10 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   shared with `cargo xtask extract` and lists the same files for both discs and updates), or
   uses a folder already extracted. Before starting a game it checks the SHA-1 of the executables and updates the port is
   made from. Writes `grawbox-keys.txt` and passes the settings as arguments. Layout: `programs/<game>/` (the port), `games/<game>/{game,user,cache}`, `settings.toml`.
-- In CPU runs: the window, the tabs and Play (GRAW 2 started at 1440p with the launcher's keys). Not yet: importing through the
-  window, key capture, a real GPU. How players get the programs is not settled.
+- Real GPU (2026-12-01, clicks and keys sent by the test): the window and tabs draw, key capture and Defaults work,
+  Choose a file imports GRAW 1's disc image and title update, and PLAY passes the SHA-1 check and starts the game
+  (update applied). Not yet: drag and drop, GRAW 2's import, Saves, Report a problem. How players get the programs is
+  not settled.
 
 ## Toolchain and tests
 
