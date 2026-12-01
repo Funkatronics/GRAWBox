@@ -5,9 +5,9 @@ name: launcher
 on:
   push:
     branches: ["**"]
-    paths: ["launcher/**", "x360/**", "xtask/**", "Cargo.*", "input/keys.h", ".github/workflows/launcher.yml"]
+    paths: ["launcher/**", "x360/**", "xtask/**", ".cargo/**", "Cargo.*", "input/keys.h", ".github/workflows/launcher.yml"]
   pull_request:
-    paths: ["launcher/**", "x360/**", "xtask/**", "Cargo.*", "input/keys.h", ".github/workflows/launcher.yml"]
+    paths: ["launcher/**", "x360/**", "xtask/**", ".cargo/**", "Cargo.*", "input/keys.h", ".github/workflows/launcher.yml"]
 
 permissions:
   contents: read
