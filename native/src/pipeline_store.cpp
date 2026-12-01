@@ -16,7 +16,7 @@ namespace {
 constexpr char kMagic[4] = {'P', '4', 'P', 'S'};
 constexpr uint32_t kFormat = 1;
 constexpr uint32_t kShaderTag = 'S', kPipelineTag = 'P';
-// Recipe files only (tools/make_recipes.ps1): a drawn vertex shader as a patched game shader.
+// Recipe files only (cargo xtask make-recipes): a drawn vertex shader as a patched game shader.
 constexpr uint32_t kVertexTag = 'V';
 
 struct Header {

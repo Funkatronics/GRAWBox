@@ -41,7 +41,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   tail, system info, keys; paths and names scrubbed). The launcher's "Report a problem" packs it with settings and saves
   and opens the playtest issue form. Every build has an id from `git describe`, logged at start and in reports.
 - **Shader stutter** (#1): hitch lines in the log name their cause; "Wait for new shaders" can be turned off (tester:
-  much smoother, brief pop-in). Recipes (`tools/make_recipes.ps1`, `grawbox-recipes.bin` beside the program) plus the
+  much smoother, brief pop-in). Recipes (`cargo xtask make-recipes`, `grawbox-recipes.bin` beside the program) plus the
   games' own shaders from `NewYetiShadersX360.sdf` warm pixel stages before play; on a real GPU the fresh-cache shader
   waits went from 116 ms to 16 ms. Drawn shaders patched from disc ones are rebuilt from the .sdf too: the recipe keeps
   the disc entry and XOR deltas of the patched dwords, checked against the drawn hash. From an hour's soak of each game

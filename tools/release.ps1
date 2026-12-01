@@ -86,7 +86,7 @@ foreach ($game in 'graw1', 'graw2') {
         Copy-Item -Destination $dir
     Get-ChildItem $crt.FullName -File -Filter *.dll | Copy-Item -Destination $dir
     Copy-Item input\grawbox-keys*.txt $dir
-    # Recipes gathered in playtests (tools/make_recipes.ps1), kept outside the repository; the shaders
+    # Recipes gathered in playtests (cargo xtask make-recipes), kept outside the repository; the shaders
     # they name come from the player's own files at start-up.
     $recipes = Join-Path $root "private\recipes\$game.bin"
     if (Test-Path $recipes) {

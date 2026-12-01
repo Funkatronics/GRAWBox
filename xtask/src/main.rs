@@ -5,6 +5,7 @@ mod check_commit;
 mod extract;
 mod fetch;
 mod match_functions;
+mod recipes;
 
 const USAGE: &str = "\
 cargo xtask <command>
@@ -20,6 +21,8 @@ cargo xtask <command>
     fetch-fonts      download the launcher's font into launcher/fonts
     fetch-native <rexglue-sdk clone>
                      get the SDK sources the native renderer is built with into .tools
+    make-recipes --out <file> [--shaders <.sdf>] <pipelines.bin>...
+                     merge playtest pipeline stores into a recipe file
     match-functions <generated A> <generated B> <address in A> [...]
                      find functions of one generated program in another
 ";
@@ -33,6 +36,7 @@ fn main() {
         Some("extract") => extract::main(&rest),
         Some("fetch-fonts") => fetch::fonts(&rest),
         Some("fetch-native") => fetch::native(&rest),
+        Some("make-recipes") => recipes::main(&rest),
         Some("match-functions") => match_functions::main(&rest),
         _ => {
             print!("{USAGE}");
