@@ -1,13 +1,11 @@
 //! GRAWBox launcher: imports the player's own files, keeps the settings and starts the games.
 #![windows_subsystem = "windows"]
 
-mod extract;
 mod game;
 mod keyboard;
 mod report;
 mod saves;
 mod settings;
-mod sha1;
 mod theme;
 
 use eframe::egui::{self, Color32, RichText};

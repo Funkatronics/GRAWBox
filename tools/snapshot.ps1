@@ -22,7 +22,7 @@ if (-not $Out) { $Out = Join-Path $root 'private\test-package' }
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 # build.ps1 builds the renderer only with its SDK checkout; without it a package would carry an older one.
 if (-not (Test-Path (Join-Path $root '.tools\rexglue-bd833a2'))) {
-    throw '.tools\rexglue-bd833a2 is missing: the renderer would not be built'
+    throw '.tools\rexglue-bd833a2 is missing (cargo xtask fetch-native): the renderer would not be built'
 }
 
 # Only a clean checkout of main, level with GitHub's: a snapshot names exactly one commit.
