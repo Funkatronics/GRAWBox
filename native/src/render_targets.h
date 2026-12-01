@@ -6,11 +6,11 @@
 // whatever predicated tiling the guest D3D does behind the API.
 //
 // Aliasing (pgr4-native's rt_passes.py over tap traces of PGR4's menus and race): PGR4 reuses
-// EDRAM base 0 for most passes of a frame (shadow-map depth, the 128x128 mip chain, the 1280x720 2x scene,
-// the 1x post chain, 80-pitch luminance reductions, the UI), and the 256x256 4x cube faces
-// sit at color base 224 over depth base 0. Every surface use starts with a Clear/ClearF of
-// that surface (BeginTiling's ClearF for the scene), a Resolve with clear flags on the same
-// surface, or a full-screen draw that overwrites its color, so surfaces at the same base are
+// EDRAM base 0 for most passes of a frame (shadow-map depth, the 128x128 mip chain, the
+// 1280x720 2x scene, the 1x post chain, 80-pitch luminance reductions, the UI), and the 256x256
+// 4x cube faces sit at color base 224 over depth base 0. Every surface use starts with a
+// Clear/ClearF of that surface (BeginTiling's ClearF for the scene), a Resolve with clear flags
+// on the same surface, or a full-screen draw that overwrites its color, so surfaces at the same base are
 // separate host targets and rendered data never moves between them. Cleared values do: the
 // post chain's first 1x pass writes RGB only and keeps the alpha EndTiling's resolve clears
 // left in the EDRAM (the motion blur mask: every tile is rendered at the base, so the 1x
