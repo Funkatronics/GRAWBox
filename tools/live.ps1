@@ -8,11 +8,17 @@
 # The cache defaults to <run folder>\cache; pass a shared one to keep compiled pipelines between runs.
 #   tools/live.ps1 press -RunDir <folder> -Line 'A hold 0.2'      a pad script line without its time
 #   tools/live.ps1 shot -RunDir <folder> [-Name <file name>]      prints the capture's path
+#   tools/live.ps1 wait -RunDir <folder> [-Pattern <regex>] [-MinDraws <n>] [-Timeout 120]
+#                  until a new line of the run's log matches the regex (case-sensitive), or a frame has
+#                  at least n draws on average; with both, whichever comes first; fails on timeout or exit.
+#                  start has frame stats logged every 60 frames, unless GRAWBOX_D3D_STATS_FRAMES is
+#                  already set: with 0 there are none, and -MinDraws only times out
 #   tools/live.ps1 stop -RunDir <folder>
+# Wait for what the game shows (wait, or shot and look), never a fixed time.
 # -UserRoot is copied into the run folder, so the saves there stay as they were.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory, Position = 0)][ValidateSet('start', 'press', 'shot', 'stop')][string]$Action,
+    [Parameter(Mandatory, Position = 0)][ValidateSet('start', 'press', 'shot', 'wait', 'stop')][string]$Action,
     [Parameter(Mandatory)][string]$RunDir,
     [string]$Exe,
     [string]$GameRoot,
@@ -23,7 +29,10 @@ param(
     [int]$Adapter = -1,
     [string[]]$Extra = @(),
     [string]$Line,
-    [string]$Name
+    [string]$Name,
+    [string]$Pattern,
+    [int]$MinDraws,
+    [int]$Timeout = 120
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $RunDir | Out-Null
@@ -63,11 +72,16 @@ switch ($Action) {
             "--ui.resolution=$Resolution", "--log.file_name=$RunDir\run.log", '--hid.drivers=autopilot'
         ) + $Extra
         $env:GRAWBOX_PAD_LIVE = $padFile
+        # Frame stats every 60 frames (about a second), for wait -MinDraws; a caller's value stays,
+        # even 0, which turns them off.
+        $stats = $env:GRAWBOX_D3D_STATS_FRAMES
+        if (-not $stats) { $env:GRAWBOX_D3D_STATS_FRAMES = '60' }
         try {
             $game = Start-Process $Exe -ArgumentList ($arguments | ForEach-Object { Format-Argument $_ }) `
                 -PassThru -WorkingDirectory $RunDir
         } finally {
             Remove-Item Env:\GRAWBOX_PAD_LIVE
+            if (-not $stats) { Remove-Item Env:\GRAWBOX_D3D_STATS_FRAMES }
         }
         Set-Content -LiteralPath $pidFile -Value "$($game.Id) $($game.StartTime.ToFileTimeUtc())"
         "started, process $($game.Id)"
@@ -75,7 +89,16 @@ switch ($Action) {
     'press' {
         $null = Get-Game
         if (-not $Line) { throw 'press needs -Line' }
-        Add-Content -LiteralPath $padFile -Value "0 $Line"
+        # The driver reads the file every 50 ms and can have it open: try again for a moment.
+        for ($try = 1; ; ++$try) {
+            try {
+                Add-Content -LiteralPath $padFile -Value "0 $Line" -ErrorAction Stop
+                break
+            } catch {
+                if ($try -ge 20) { throw }
+                Start-Sleep -Milliseconds 25
+            }
+        }
         "sent: $Line"
     }
     'shot' {
@@ -104,6 +127,64 @@ public static class LiveCapture {
 '@
         if (-not $Name) { $Name = 'shot-{0:yyyyMMdd-HHmmss-fff}.png' -f (Get-Date) }
         [LiveCapture]::Save($game.MainWindowHandle, (Join-Path $RunDir $Name))
+    }
+    'wait' {
+        $game = Get-Game
+        $draws = $PSBoundParameters.ContainsKey('MinDraws')
+        if (-not $Pattern -and -not $draws) { throw 'wait needs -Pattern or -MinDraws' }
+        # Built here, so a bad pattern fails now instead of looking like a timeout.
+        $regex = if ($Pattern) {
+            try { [regex]::new($Pattern) } catch { throw "bad -Pattern: $($_.Exception.InnerException.Message)" }
+        }
+        $log = Join-Path $RunDir 'run.log'
+        $stat = [regex]'GRAW native: frames \d+ \| per frame: draws ([\d.]+)'
+        # Only lines written from now on count: the rest of a line half written now is skipped.
+        $offset = 0
+        $partial = $false
+        if (Test-Path -LiteralPath $log) {
+            $stream = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite')
+            try {
+                $offset = $stream.Length
+                if ($offset -gt 0) { $stream.Seek($offset - 1, 'Begin') | Out-Null; $partial = $stream.ReadByte() -ne 10 }
+            } finally {
+                $stream.Dispose()
+            }
+        }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            # Checked before reading, so the last lines of a game that exits are still read.
+            $exited = $game.HasExited
+            if (Test-Path -LiteralPath $log) {
+                $stream = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite')
+                try {
+                    if ($stream.Length -gt $offset) {
+                        $stream.Seek($offset, 'Begin') | Out-Null
+                        $text = (New-Object IO.StreamReader $stream).ReadToEnd()
+                        if ($exited -and -not $text.EndsWith("`n")) { $text += "`n" }  # nothing more comes
+                        $complete = $text.LastIndexOf("`n")
+                        if ($complete -ge 0) {
+                            $offset += [Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $complete + 1))
+                            $lines = $text.Substring(0, $complete).Split("`n")
+                            if ($partial) { $lines = $lines | Select-Object -Skip 1; $partial = $false }
+                            foreach ($l in $lines) {
+                                $l = $l.TrimEnd("`r")  # so a pattern can end in $
+                                $m = $stat.Match($l)
+                                if (($regex -and $regex.IsMatch($l)) -or
+                                    ($draws -and $m.Success -and [double]$m.Groups[1].Value -ge $MinDraws)) {
+                                    '{0:N1} s: {1}' -f $clock.Elapsed.TotalSeconds, $l.Trim()
+                                    return
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    $stream.Dispose()
+                }
+            }
+            if ($exited) { throw 'the game exited while waiting' }
+            if ($clock.Elapsed.TotalSeconds -ge $Timeout) { throw "nothing matched in $Timeout s" }
+            Start-Sleep -Milliseconds 250  # polling the log
+        }
     }
     'stop' {
         $game = Get-Game

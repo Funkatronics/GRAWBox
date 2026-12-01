@@ -193,7 +193,7 @@ pub fn heading(size: f32) -> FontId {
     FontId::new(size, egui::FontFamily::Name("bold".into()))
 }
 
-/// Rajdhani (SIL Open Font License 1.1), fetched by fetch_fonts.ps1 and embedded.
+/// Rajdhani (SIL Open Font License 1.1), fetched by `cargo xtask fetch-fonts` and embedded.
 fn fonts(ctx: &egui::Context) {
     let mut f = egui::FontDefinitions::default();
     f.font_data.insert("rajdhani".into(), egui::FontData::from_static(include_bytes!("../fonts/Rajdhani-SemiBold.ttf")).into());

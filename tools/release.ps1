@@ -47,9 +47,10 @@ if (-not $SkipBuild) {
         if ($LASTEXITCODE) { Fail "$game build failed" }
     }
     Step 'building the launcher'
-    & (Join-Path $root 'launcher\fetch_fonts.ps1')
     if (-not $env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR = Join-Path $root '.tools\launcher-target' }
     Push-Location (Join-Path $root 'launcher')
+    cargo xtask fetch-fonts
+    if ($LASTEXITCODE) { Pop-Location; Fail 'font download failed' }
     cargo test --release --locked
     if ($LASTEXITCODE) { Pop-Location; Fail 'launcher tests failed' }
     cargo build --release --locked
