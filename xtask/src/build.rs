@@ -89,7 +89,8 @@ pub fn main(arguments: &[String]) -> i32 {
 }
 
 /// The Visual Studio C++ environment (vcvarsall x64), as variables to give each tool.
-fn vs_environment() -> Result<HashMap<OsString, OsString>, String> {
+/// The newest Visual Studio or Build Tools install with the C++ tools.
+pub(crate) fn vs_install() -> Result<PathBuf, String> {
     let program_files = std::env::var_os("ProgramFiles(x86)").ok_or("ProgramFiles(x86) is not set")?;
     let vswhere = Path::new(&program_files).join("Microsoft Visual Studio\\Installer\\vswhere.exe");
     // Build Tools count too; -requires skips installs without the C++ tools.
@@ -102,7 +103,11 @@ fn vs_environment() -> Result<HashMap<OsString, OsString>, String> {
     if install.is_empty() {
         return Err("no Visual Studio or Build Tools install with the C++ tools found".into());
     }
-    let vcvars = Path::new(&install).join("VC\\Auxiliary\\Build\\vcvarsall.bat");
+    Ok(PathBuf::from(install))
+}
+
+fn vs_environment() -> Result<HashMap<OsString, OsString>, String> {
+    let vcvars = vs_install()?.join("VC\\Auxiliary\\Build\\vcvarsall.bat");
     const MARK: &str = "--- environment ---";
     // cmd's own quoting: /s strips the outer quotes and keeps the rest as written.
     let script = format!("\"\"{}\" x64 >nul && echo {MARK} && set\"", vcvars.display());
