@@ -5,8 +5,8 @@
 // RB_COLOR_INFO / RB_DEPTH_INFO base and format) gets one host render target at full size,
 // whatever predicated tiling the guest D3D does behind the API.
 //
-// Aliasing (tools/rt_passes.py over tap traces of the menus and the race): PGR4 reuses EDRAM base 0
-// for most passes of a frame (shadow-map depth, the 128x128 mip chain, the 1280x720 2x scene,
+// Aliasing (pgr4-native's rt_passes.py over tap traces of PGR4's menus and race): PGR4 reuses
+// EDRAM base 0 for most passes of a frame (shadow-map depth, the 128x128 mip chain, the 1280x720 2x scene,
 // the 1x post chain, 80-pitch luminance reductions, the UI), and the 256x256 4x cube faces
 // sit at color base 224 over depth base 0. Every surface use starts with a Clear/ClearF of
 // that surface (BeginTiling's ClearF for the scene), a Resolve with clear flags on the same

@@ -25,8 +25,8 @@ REXCVAR_DEFINE_STRING(graw_native_glitch_catch, "", "GRAW native",
                       "Keep the frames shown, at half size and after the gamma ramp, in memory "
                       "and write <this prefix>glitch-<frame>.rec when 1 to 4 frames jump away "
                       "from the image and back, and <prefix>mark-<frame>.rec with the last 5 s "
-                      "at a mark (F12, with --graw_native_capture_dir); scripts/analysis/flicker.py "
-                      "and marks.py show them");
+                      "at a mark (F12, with --graw_native_capture_dir); pgr4-native's "
+                      "scripts/analysis/flicker.py and marks.py read them");
 
 namespace graw::native::present_debug {
 
@@ -81,9 +81,9 @@ struct RecordHeader {
 static_assert(sizeof(RecordHeader) == 32);
 
 // On the glitch catcher's thread: the frames it is handed, in a ring, and the whole-image jumps
-// of scripts/analysis/flicker.py --jumps found as they arrive (a frame whose mean block difference
-// from the one before is at least 6x the median of the last kSteps and 15, followed within
-// kMaxLen frames by one that is back near the frame before).
+// of pgr4-native's scripts/analysis/flicker.py --jumps found as they arrive (a frame whose mean
+// block difference from the one before is at least 6x the median of the last kSteps and 15,
+// followed within kMaxLen frames by one that is back near the frame before).
 struct Catcher {
   // kRing: 5 s at 90 Hz, since a mark comes a few seconds after what it marks.
   static constexpr uint32_t kRing = 450, kBlock = 10, kMaxLen = 4, kPad = 8, kSteps = 512;

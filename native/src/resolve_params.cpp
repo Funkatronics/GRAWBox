@@ -47,7 +47,7 @@ uint32_t D3DCopyDestFormat(uint32_t f) {
 // (kDevShadow2300), as the guest Resolve that just ran left them, against the decoded copy. The
 // Resolve zeroes RB_COPY_CONTROL and RB_COPY_DEST_INFO there afterwards, so those are checked
 // offline against the trace (the dump's copy_control/dest_info vs the trace's RESOLVE lines,
-// compare_resolves.py --trace).
+// pgr4-native's compare_resolves.py --trace).
 void CheckAgainstShadow(const uint8_t* base, uint32_t device, const ResolveParams& p) {
   const uint32_t b = device + kDevShadow2300 + 0x19 * 4;
   const uint32_t dest = Load32(base, b), pitch = Load32(base, b + 4);

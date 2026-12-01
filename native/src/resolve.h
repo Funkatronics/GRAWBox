@@ -27,7 +27,7 @@
 // in the same frame (`-guest.bin`, tiled, big-endian; read in AfterSwap with the plugin on full
 // readback, see HoldFullReadback), and one JSON line in `f<F>-resolves.jsonl`. When a frame
 // resolves twice into one address, every entry's guest copy is the last write.
-// tools/compare_resolves.py untiles and compares them. AfterSwap's wait holds the guest only
+// pgr4-native's compare_resolves.py untiles and compares them. AfterSwap's wait holds the guest only
 // when frames are recorded on the guest thread, so dumps need --graw_native_render_thread off.
 //
 // Pipeline state: Resolve sets its own compute root signature, PSO and shader-visible
