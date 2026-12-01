@@ -1,7 +1,9 @@
-//! Reads the player's own disc image (XDVDFS) or title update (STFS). As tools/x360_extract.py.
-//! The input is only ever read.
+//! Reads the player's own Xbox 360 disc image (XDVDFS) or title update (STFS), for the launcher and
+//! `cargo xtask extract`. The input is only ever read.
 
-use crate::sha1::Sha1;
+pub mod sha1;
+
+use sha1::Sha1;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -17,7 +19,7 @@ type Result<T> = std::result::Result<T, String>;
 /// Where a file is and how long it is.
 #[derive(Clone, Copy)]
 pub struct Entry {
-    start: u64,
+    pub start: u64,
     pub length: u64,
 }
 
@@ -302,7 +304,7 @@ pub fn sha1_of(path: &Path) -> Result<String> {
     loop {
         let n = file.read(&mut buffer).map_err(text)?;
         if n == 0 {
-            return Ok(crate::sha1::hex(&hash.finish()));
+            return Ok(sha1::hex(&hash.finish()));
         }
         hash.update(&buffer[..n]);
     }
@@ -318,25 +320,6 @@ mod tests {
         assert!(safe_target(root, "data/a.big").is_ok());
         for bad in ["../a", "a/../b", "a\\b", "c:x", "a//b", "", "a/.", "nul\0"] {
             assert!(safe_target(root, bad).is_err(), "{bad:?}");
-        }
-    }
-}
-
-/// With GRAWBOX_TEST_SOURCE=<image or update>: its listing, and with GRAWBOX_TEST_OUT=<folder> also
-/// every file written there. For comparing with tools/x360_extract.py.
-#[cfg(test)]
-#[test]
-#[ignore]
-fn player_files() {
-    let source = std::env::var("GRAWBOX_TEST_SOURCE").expect("GRAWBOX_TEST_SOURCE");
-    let mut s = Source::open(Path::new(&source)).unwrap();
-    let names: Vec<String> = s.files().keys().cloned().collect();
-    for n in &names {
-        println!("{:>12}  {n}", s.files()[n].length);
-    }
-    if let Ok(out) = std::env::var("GRAWBOX_TEST_OUT") {
-        for n in &names {
-            s.write(n, Path::new(&out), &mut |_| true).unwrap();
         }
     }
 }

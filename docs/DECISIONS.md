@@ -5,7 +5,7 @@
   are never committed. (Prebuilt programs do contain translated game code; accepted by the owner.)
 - **2026-11-24, license:** MIT. No GPL code is
   copied or linked. GPL projects are not sources for code; check every dependency before use.
-- **2026-11-24, testing:** automated checks on a software GPU (WARP) first; a real GPU for
+- **2026-11-24, testing:** automated checks rendered on the CPU first; a real GPU for
   renderer work; full play-tests by hand on real hardware.
 - **2026-11-24, base (preference, not a hard rule):** target the title-updated executables and start
   from ReXGlue SDK 0.11. Change either if evidence shows a better route; record why.
@@ -17,7 +17,7 @@
 - **2026-11-24, first milestone:** boot the GRAW 1 campaign on SDK 0.11 with the emulated GPU, then
   estimate porting graw360's native renderer; fall back to the older SDK build if too costly.
 - **2026-11-24, repository:** public, named GRAWBox, all of `docs/` published. Short one-line commit messages. Local
-  commits at milestones; pushes need the owner's approval. `tools/check_commit.py` runs on each commit.
+  commits at milestones; pushes need the owner's approval. `cargo xtask check-commit` runs on each commit.
 - **2026-11-24, launcher language:** the owner prefers Rust. To be settled when the Windows launcher starts.
 - **2026-11-24, issues:** bugs go in GitHub issues. Screenshots showing only the game, with no desktop, are allowed
   there. No images in the repository itself.
@@ -38,6 +38,9 @@
   Crate licenses checked; all permissive (self_cell taken under Apache-2.0). Windows only for now.
 - **2026-11-25, releases:** releases ship the built programs, as other recompiled ports do, with the launcher. Game files,
   assets, title updates and keys never ship; translated source is never committed. Owner's rule from the start.
+- **2026-11-30, tooling:** project tools move to `cargo xtask` (Rust, already needed for the launcher). Python is gone,
+  PowerShell follows (issue #67). The launcher, the disc and title update reader (`x360/`) and `xtask/` share one
+  workspace.
 
 ## Releases are built locally
 
