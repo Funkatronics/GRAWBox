@@ -13,17 +13,18 @@ Refuse commits that would publish game files, generated code, secrets or persona
     cargo xtask check-commit --message F  check a commit message file
     cargo xtask check-commit --install    install the Git hooks for this clone
 
-Private words (names, host names) go one per line in .git/private-words, which Git never tracks.
+Private words (names, host names) go one per line in .git/private-words, and phrases a commit message must not carry
+(attribution lines) one per line in .git/blocked-attribution. Git never tracks either file; both must exist.
 ";
 
 const MAX_BYTES: usize = 512 * 1024;
 const ALLOWED_SUFFIXES: &[&str] = &[
-    ".md", ".txt", ".py", ".ps1", ".sh", ".bat", ".toml", ".json", ".cmake", ".yml", ".yaml", ".cpp",
+    ".md", ".txt", ".ps1", ".sh", ".bat", ".toml", ".json", ".cmake", ".yml", ".yaml", ".cpp",
     ".cc", ".c", ".h", ".hpp", ".inl", ".java", ".kt", ".kts", ".gradle", ".xml", ".hlsl", ".glsl",
     ".rc", ".in", ".diff", ".patch", ".svg", ".properties", ".rs", ".lock",
 ];
 const ALLOWED_NAMES: &[&str] =
-    &["LICENSE", "NOTICE", ".gitignore", ".gitattributes", "CMakeLists.txt", ".python-version"];
+    &["LICENSE", "NOTICE", ".gitignore", ".gitattributes", "CMakeLists.txt"];
 const BLOCKED_PARTS: &[&str] = &[
     "private", "generated", "assets", "game", "out", "build", ".tools", "captures", "title-updates",
     "logs",
@@ -47,13 +48,6 @@ const BLOCKED_MAGIC: &[(&[u8], &str)] = &[
 const ALLOWED_TEXT: &[&str] = &["d:\\dummy", "dame:\\", "game:\\", "update:\\"];
 /// This file holds the patterns it searches for.
 const SELF: &str = "xtask/src/check_commit.rs";
-/// Attribution lines a message must not carry (written in parts so this file passes other checks).
-const ATTRIBUTION: &[&str] = &[
-    concat!("co-authored", "-by"),
-    concat!("generated", " with"),
-    concat!("cla", "ude"),
-    concat!("anthr", "opic"),
-];
 
 type Pattern = fn(&[char]) -> bool;
 const PATTERNS: &[(Pattern, &str)] = &[
@@ -67,7 +61,12 @@ const PATTERNS: &[(Pattern, &str)] = &[
 ];
 
 pub fn main(arguments: &[String]) -> i32 {
-    let result = match arguments {
+    // Git runs from the top of the work tree: staged paths are relative to it.
+    let arguments = match to_top(arguments) {
+        Ok(arguments) => arguments,
+        Err(error) => return finish(Err(error)),
+    };
+    let result = match arguments.as_slice() {
         [install] if install == "--install" => return finish(self::install().map(|()| None)),
         [message, path] if message == "--message" => check_message(Path::new(path)),
         [] => check_files(false),
@@ -99,6 +98,20 @@ fn finish(result: Result<Option<Vec<String>>, String>) -> i32 {
     }
 }
 
+/// Moves to the top of the work tree, keeping a message file's path pointing at the same file.
+fn to_top(arguments: &[String]) -> Result<Vec<String>, String> {
+    let mut arguments = arguments.to_vec();
+    if let [message, path] = arguments.as_mut_slice() {
+        if message == "--message" {
+            let here = std::env::current_dir().map_err(|e| e.to_string())?;
+            *path = here.join(&*path).to_string_lossy().into_owned();
+        }
+    }
+    let top = git(&["rev-parse", "--show-toplevel"])?;
+    std::env::set_current_dir(top.trim()).map_err(|e| format!("{}: {e}", top.trim()))?;
+    Ok(arguments)
+}
+
 fn git_bytes(arguments: &[&str]) -> Result<Vec<u8>, String> {
     let output = Command::new("git").args(arguments).output().map_err(|e| format!("git: {e}"))?;
     if !output.status.success() {
@@ -117,10 +130,14 @@ fn git(arguments: &[&str]) -> Result<String, String> {
 
 /// Lowercase forms of the private words.
 fn private_words() -> Result<Vec<Vec<char>>, String> {
-    // The repository's own .git, also from a worktree.
-    let path = PathBuf::from(git(&["rev-parse", "--git-common-dir"])?.trim()).join("private-words");
+    local_list("private-words", "private word")
+}
+
+/// Lowercase lines of an untracked list in the repository's own .git (also from a worktree), which must exist.
+fn local_list(name: &str, what: &str) -> Result<Vec<Vec<char>>, String> {
+    let path = PathBuf::from(git(&["rev-parse", "--git-common-dir"])?.trim()).join(name);
     if !path.is_file() {
-        return Err("check_commit: .git/private-words is missing; add one private word per line".into());
+        return Err(format!("check_commit: .git/{name} is missing; add one {what} per line"));
     }
     let text = fs::read_to_string(&path).map_err(|e| format!("check_commit: {e}"))?;
     let words: Vec<Vec<char>> = split_lines(&text)
@@ -130,7 +147,7 @@ fn private_words() -> Result<Vec<Vec<char>>, String> {
         .map(lower)
         .collect();
     if words.is_empty() {
-        return Err("check_commit: .git/private-words is empty".into());
+        return Err(format!("check_commit: .git/{name} is empty"));
     }
     Ok(words)
 }
@@ -229,8 +246,9 @@ fn check_message(path: &Path) -> Result<Vec<String>, String> {
     if lines.first().is_some_and(|l| l.chars().count() > 72) {
         problems.push("message: longer than 72 characters".into());
     }
-    let lowered = text.to_lowercase();
-    if ATTRIBUTION.iter().any(|w| lowered.contains(w)) {
+    let blocked = local_list("blocked-attribution", "phrase")?;
+    let lowered = lower(&text);
+    if blocked.iter().any(|phrase| lowered.windows(phrase.len()).any(|w| w == phrase.as_slice())) {
         problems.push("message: no attribution lines".into());
     }
     check_text(&lines.join("\n"), &words, "message", &mut problems, false);
@@ -242,12 +260,17 @@ fn check_message(path: &Path) -> Result<Vec<String>, String> {
 fn install() -> Result<(), String> {
     let hooks = PathBuf::from(git(&["rev-parse", "--git-path", "hooks"])?.trim());
     fs::create_dir_all(&hooks).map_err(|e| e.to_string())?;
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()).replace('\\', "/");
     for (hook, arguments) in [("pre-commit", ""), ("commit-msg", " --message \"$1\"")] {
         let chained = format!("{hook}.chained");
         let existing = fs::read_to_string(hooks.join(hook)).unwrap_or_default();
         let target = hooks.join(if existing.contains(&chained) { chained.as_str() } else { hook });
-        let script = format!("#!/bin/sh\nexec \"{cargo}\" xtask check-commit{arguments}\n");
+        // The hooks are shared by every worktree of the clone, including ones on older branches.
+        let script = format!(
+            "#!/bin/sh\n\
+             if [ -f xtask/Cargo.toml ]; then exec cargo xtask check-commit{arguments}; fi\n\
+             echo 'check-commit: this checkout predates cargo xtask; rebase on main' >&2\n\
+             exit 1\n"
+        );
         fs::write(&target, script).map_err(|e| format!("{}: {e}", target.display()))?;
         #[cfg(unix)]
         {
