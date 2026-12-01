@@ -97,6 +97,7 @@ REXCVAR_DECLARE(int32_t, graw_native_anisotropy);  // native_cvars.cpp, both bac
 REXCVAR_DECLARE(double, graw_native_mip_bias);
 REXCVAR_DECLARE(double, graw_native_aspect);  // native_cvars.cpp
 REXCVAR_DECLARE(std::string, graw_native_hud_layout);
+REXCVAR_DECLARE(int32_t, graw_native_hud_scale);
 REXCVAR_DECLARE(std::string, graw_native_hud_trace);
 REXCVAR_DECLARE(std::string, graw_native_capture_dir);
 namespace rex::graphics {
@@ -386,9 +387,12 @@ class HudEdges {
     auto f = [&](uint32_t i) { return std::bit_cast<float>(c[i]); };
     // The map narrowed by k about the middle, and shrunk by the HUD size s (GRAW 1's hud_scale; 1
     // otherwise) about the middle both ways. Moves are in the map's pixels, so the HUD reaches the
-    // edges with k * s in place of k.
+    // edges with k * s in place of k. A map at another size is a menu's (the title keeps menus
+    // full size): moved now, the HUD's unchanging vertices would keep a move for the wrong size.
+    static const float expected =
+        float(std::clamp<int32_t>(REXCVAR_GET(graw_native_hud_scale), 50, 100)) / 100.0f;
     const float hs = -f(5) * 360.0f;
-    if (hs < 0.45f || hs > 1.0f + 1e-3f || std::fabs(f(0) * 640.0f - k * hs) > 1e-3f ||
+    if (std::fabs(hs - expected) > 1e-3f || std::fabs(f(0) * 640.0f - k * hs) > 1e-3f ||
         std::fabs(f(3) + k * hs) > 1e-3f || f(1) != 0 || f(2) != 0 || f(4) != 0 || f(6) != 0 ||
         std::fabs(f(7) - hs) > 1e-3f)
       return {};

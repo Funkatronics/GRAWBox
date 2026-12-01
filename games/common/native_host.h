@@ -75,7 +75,7 @@ void SetApp(rex::app::App* app);
 void GuiNode(uint32_t node, bool enter);
 // The title's GUI drawing is in a menu this frame (grawbox_native_gui_menu).
 void GuiMenu();
-// Whether a menu drew in the last 100 ms (GuiMenu): the GUI map is set before a frame's menu shows.
+// Whether a menu drew this frame or the last (GuiMenu): the GUI map is set before a menu draws.
 bool InMenu();
 void Call(uint32_t function, PPCContext& ctx, uint8_t* base,
           void (*original)(PPCContext&, uint8_t*));
@@ -85,6 +85,8 @@ extern const GrawboxTitle kTitle;
 // Whether the title's camera takes the aspect_ratio setting (its camera.cpp); without it the
 // picture stays 16:9.
 extern const bool kTitleWidens;
+// Whether the title shrinks its HUD by the hud_scale setting (its camera.cpp; GRAW 1 only).
+extern const bool kTitleScalesHud;
 
 }  // namespace grawbox
 

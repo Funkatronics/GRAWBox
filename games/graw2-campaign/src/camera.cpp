@@ -26,6 +26,7 @@
 #include <cstring>
 
 const bool grawbox::kTitleWidens = true;
+const bool grawbox::kTitleScalesHud = false;
 
 REX_EXTERN(__imp__sub_8232F0D0);
 REX_HOOK_RAW(sub_8232F0D0) {
