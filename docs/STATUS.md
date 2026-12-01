@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-30. "CPU runs" are automated runs drawn on the CPU, used until 2026-11-29; "tester" is a person on a real
+Updated 2026-12-01. "CPU runs" are automated runs drawn on the CPU, used until 2026-11-29; "tester" is a person on a real
 GPU. Since 2026-11-30 automated runs use a real GPU too.
 
 ## Real GPU runs (from 2026-11-30)
@@ -19,13 +19,22 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 - The training saves don't show the whole HUD: the tutorials lock reload, prone, grenades and more until their part.
   GRAW 1's helicopter save reaches the first mission's landing in about three minutes. The tac map does open in GRAW 2's
   training.
-- **Pause flicker (#7) reproduced:** GRAW 1 after the landing, paused, one capture in 80 (35 s in) with violet streaks
-  across the sky; no alt-tab. Constant uploads are not kept across frames (`SyncListFrame`), so a stale upload is not
-  the cause. Next: compare each paused frame's draws with the last.
+- **Pause flicker (#7):** GRAW 1 after the landing, paused: single-frame streaks across the sky (violet, yellow),
+  caught by the glitch catcher (`GRAWBOX_NATIVE_GLITCH_CATCH=<prefix>`). They recur every 210 frames, on every
+  sixth run of three depth-only boxes the game draws every ~35 frames (occlusion query proxies: VS 787062ED, 36
+  indices over 8 vertices). The draws' inputs repeat (draw log from #64), and the SDK's fake query answers (1000 at
+  an end, 0 at a begin; begin and end use separate blocks) are consistent through the pause. Answering every query
+  with 1000 turns the world mostly black, so the results drive much of the picture (maybe #11 too). Next: what the
+  boxes feed.
 - **Ultrawide HUD (#55) and tac map (#61):** open PRs waiting for a player test. HUD pieces move with their side of
   the picture (640 / k - 640 pixels), menus stay centred (the games' menu button and list classes: GRAW 1 0x82001428
   and 0x820007B8, GRAW 2 0x820A54C8 and 0x820A4DE8). The map is a 3D view in a 768x598 viewport at 512,64; its
   viewport is narrowed instead of stretched, and only views of the whole picture get the wide aspect.
+- **Also waiting for a player test:** frame rate setting, 60 or Unlocked (#65); GRAW 1 menu X and Y key caps (#73).
+  The draw log for #7 (#64) is built and checked, left for the owner to merge.
+- **GRAW 1: leaving campaign mode hangs** on a black window (#74): the game asks to launch the front end, the SDK
+  terminates the title and never reports the exit, so its Restart / Exit prompt never shows. Quit game in the pause
+  menu is fine (back to the campaign menu). Where it should go is the owner's call.
 
 ## Where it stands
 
@@ -54,7 +63,8 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 - **Review backlog** closed: launcher save times read every 2 s and a Classic keys button (#26, #28); key caps
   redrawn when a prompt sheet streams in (#23); SDL pads switch prompts back to buttons (#24); pointer hiding only
   on the game's window (#25); the present fits 16:9 again (#27); each wheel notch one timed press (#29).
-- GRAW 1 prompts (#12): the X, Y, trigger and BACK sheets don't load in the first 650 s of training, so they weren't
+- GRAW 1 prompts (#12): the menus' X and Y are 32x32 textures of their own (load list, controller screen; #73). The
+  trigger and BACK sheets don't load in the first 650 s of training or in the menus, so they weren't
   found yet. `GRAWBOX_NATIVE_PROMPT_DUMP=<folder>` dumps the small textures to look for them.
 - **DRED** (#8): the game turns on D3D12 Device Removed Extended Data at start (`GRAWBOX_DRED=0` turns it off; the start
   line says which). A lost device now logs its reason, the GPU's last operations and any page fault, in both renderers.
@@ -99,7 +109,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   Wanted: 1, 2 and G going straight to the primary weapon, secondary and grenades, and one key that cycles all Cross-Com
   assets; the games' lists do not wrap, so both need the games' own state. The mouse does nothing in menus.
   B held and the d-pad scroll the weapons; a tap goes back to the last. There is no sprint.
-- GRAW 1 prompts still showing the pad: X, Y, triggers, BACK, in-text icons.
+- GRAW 1 prompts still showing the pad: triggers, BACK, in-text icons; X and Y in play if they differ from the menus'.
 - Native renderer: no occlusion queries (a fixed count is reported); Vulkan not brought over; system dialogs not tested.
 - **Field of view: done for both games** (games/*-campaign/src/camera.cpp, launcher slider 75 to 150 %, both checked in
   CPU runs at 130 %; GRAW 1: sub_8212B298 called from sub_82181F58 at 0x82181FEC, camera at view+592). GRAW 2 builds each view's projection in sub_82351AB8 with sub_8232F0D0 from the camera object at
@@ -145,7 +155,8 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   breakpoint (Dr0 on the host address of the guest float, set from a helper thread) gives the writing host address,
   which kPPCFuncMappings turns into the guest function. memcpy (sub_824B2BC0) shows up as a writer; hook it to get the
   source. Debug hooks die in pointer walks without VirtualQuery checks. Not committed; rebuild as needed.
-- Not tested: drone and squad feeds beyond the first mission, loading GRAW 1 saves, later missions, returning to the front end.
+- Not tested: drone and squad feeds beyond the first mission, later missions. GRAW 1 loads its saves; returning
+  to the front end hangs (#74).
 
 ## Findings worth keeping
 
@@ -161,7 +172,8 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 - Translate before CMake configures, or the sources are left out. A build caches the SDK's path: `cargo xtask build` sets it.
 - Buttons, GRAW 2 from its control screen: LT aim, RT fire, LB engagement mode, RB camera side and command view, BACK map,
   left stick press stance, right stick press scope, d-pad left/right speaker, up/down orders, A reload and fire mode, B weapons,
-  X vision, Y action. GRAW 1: A, B (a tap swaps weapons) and Y the same by a review; the rest not checked.
+  X vision, Y action. GRAW 1 the same by its Options > Controller screen (configuration A), except RB is listed only
+  as camera side; a tap of B swaps weapons.
 - The haze pass mixes the picture, by 1 / depth / 1000, with a blurred 256x200 copy and a displaced copy. The displacement is
   worked out on a 32x16 grid with a frequency that grows with time, so that it is noise there.
 - GRAW 2's shadow atlas is 1024x1024 `k_16_16` with three mip levels, each a resolve with exponent bias -5. Its shaders' c104 and
@@ -183,7 +195,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 
 - Portable in the ignored `.tools/`: SDK 0.11.0, LLVM 22.1.8 (22 or newer is required), CMake 3.31.8, Ninja 1.13.1. Visual
   Studio 2026 C++ tools (full or Build Tools), Windows SDK 26100, and Rust for the launcher and the tools (`cargo xtask`:
-  `check-commit`, `extract`, `fetch-fonts`, `fetch-native`, `match-functions`; no Python).
+  `build`, `check-commit`, `extract`, `fetch-fonts`, `fetch-native`, `make-recipes`, `match-functions`; no Python).
 - New clone: create `.git/private-words` (names, host names) and `.git/blocked-attribution` (attribution phrases), one
   entry per line, then `cargo xtask check-commit --install` for the hooks. Both files are untracked and required.
 - `cargo xtask build graw1|graw2`; `tools/live.ps1` runs a build step by step with presses
@@ -194,5 +206,6 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 
 ## Next
 
-A playtest with the stall sampler and threads lines (#34); the vertex shader rebuild for full recipes (#1); the
+Player tests of #55, #61, #65 and #73; what the occlusion query boxes feed (#7); the owner's call on #74. A playtest
+with the stall sampler and threads lines (#34); the vertex shader rebuild for full recipes (#1); the
 launcher's Report a problem button on a real install (#31).
