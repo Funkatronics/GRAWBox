@@ -101,7 +101,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   B held and the d-pad scroll the weapons; a tap goes back to the last. There is no sprint.
 - GRAW 1 prompts still showing the pad: X, Y, triggers, BACK, in-text icons.
 - Native renderer: no occlusion queries (a fixed count is reported); Vulkan not brought over; system dialogs not tested.
-- **Field of view: done for both games** (games/*-campaign/src/camera.cpp, launcher slider 75 to 150 %, both checked on
+- **Field of view: done for both games** (games/*-campaign/src/camera.cpp, launcher slider 75 to 150 %, both checked in
   CPU runs at 130 %; GRAW 1: sub_8212B298 called from sub_82181F58 at 0x82181FEC, camera at view+592). GRAW 2 builds each view's projection in sub_82351AB8 with sub_8232F0D0 from the camera object at
   view+604: +72 four times the vertical half angle (1.5 to 1.6 in play), +76 near 0.1, +80 far 2100, +88 a 4x4 with
   rows right, forward, up, position. sub_823CFA98(camera, view+24) makes the view matrix; the view-projection and
@@ -128,7 +128,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   view+588; GUI map from sub_8216EAA0 via sub_824C87D0 at 0x8216EB3C; checked in CPU runs at 21:9); its loading-screen
   logo is stretched too (another path).
   User report (GRAW 2, ultrawide): yellow objective squares correct; aim reticle, red enemy highlights and the tac map
-  stretched across; the loading screen (black, small round logo bottom right) stretched, low priority. Measured on
+  stretched across; the loading screen (black, small round logo bottom right) stretched, low priority. Measured in
   CPU runs at 21:9: reticle ticks 42 px from the middle across, 30 up and down (16:9: 42 both). Cause: the reticle is drawn
   with its own fixed 16:9 projection in c4..c7 (c4.x 1.125, c5.z 2; the main camera's draws carry the wide one). The
   native renderer now scales the x row of any draw whose c4..c7 projection is 16:9 on a wider picture (draw.cpp,
