@@ -5,7 +5,7 @@
   are never committed. (Prebuilt programs do contain translated game code; accepted by the owner.)
 - **2026-11-24, license:** MIT. No GPL code is
   copied or linked. GPL projects are not sources for code; check every dependency before use.
-- **2026-11-24, testing:** automated checks on a software GPU (WARP) first; a real GPU for
+- **2026-11-24, testing:** automated checks rendered on the CPU first; a real GPU for
   renderer work; full play-tests by hand on real hardware.
 - **2026-11-24, base (preference, not a hard rule):** target the title-updated executables and start
   from ReXGlue SDK 0.11. Change either if evidence shows a better route; record why.

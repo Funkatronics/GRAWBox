@@ -1,4 +1,4 @@
-# Runs a game build unattended on the software GPU (WARP), with scripted controller input and
+# Runs a game build unattended rendered on the CPU, with scripted controller input and
 # window captures, then stops it. Captures and logs hold game content: use an untracked folder.
 #   tools/smoke.ps1 -Exe <program> -GameRoot <folder> -Entry <executable> -RunDir <folder>
 #                   [-PadScript <file>] [-Shots 20,60] [-Extra '--setting=value'] [-Adapter -2]
