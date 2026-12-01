@@ -6,7 +6,7 @@
 #                      [-Out <folder>] [-Recipes1 <file>] [-Recipes2 <file>]
 # -Out defaults to private\test-package, so GRAW1-NATIVE-ADDON and GRAW2-NATIVE-ADDON there are
 # replaced (their bin-native\ and PLAY-*.bat; anything else in them is kept). Recipes come from
-# tools/make_recipes.ps1.
+# cargo xtask make-recipes.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$SdkSource,

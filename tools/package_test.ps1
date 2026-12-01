@@ -2,7 +2,7 @@
 # folder it only adds files: bin-native\ and PLAY-NATIVE-*.bat. Programs hold translated game code:
 # the output folder must stay untracked and is not for sharing.
 #   tools/package_test.ps1 -Game graw1|graw2 -Out <folder> -Runtime <folder with the C++ runtime DLLs>
-#                          [-Recipes <recipe file from tools/make_recipes.ps1>]
+#                          [-Recipes <recipe file from cargo xtask make-recipes>]
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('graw1', 'graw2')][string]$Game,
