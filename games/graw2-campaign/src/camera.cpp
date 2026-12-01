@@ -48,12 +48,36 @@ void Store32(uint8_t* base, uint32_t address, uint32_t value) {
   value = __builtin_bswap32(value);
   std::memcpy(base + address, &value, 4);
 }
+uint32_t Load32(const uint8_t* base, uint32_t address) {
+  uint32_t value;
+  std::memcpy(&value, base + address, 4);
+  return __builtin_bswap32(value);
+}
 float LoadFloat(const uint8_t* base, uint32_t address) {
   uint32_t value;
   std::memcpy(&value, base + address, 4);
   return std::bit_cast<float>(__builtin_bswap32(value));
 }
 }  // namespace
+
+// sub_826B4740(node) draws a node of the GUI tree: what it holds (node + 8, through its vtable's
+// fifth entry), then its children. The renderer knows each HUD draw by the nodes it is in.
+REX_EXTERN(__imp__sub_826B4740);
+REX_HOOK_RAW(sub_826B4740) {
+  const uint32_t node = ctx.r3.u32;
+  // Menus have buttons (vtable 0x820A54C8: the front end's and the pause menu's) or a list (the
+  // save games' 0x820A4DE8); the HUD has neither. The renderer's HUD layout leaves menus alone.
+  // Only for a node the game draws (its own test: bit 0x80 at +24, +20 not 0xFFF.....), whose item
+  // it then calls through.
+  const bool drawn = (base[node + 24] & 0x80) && (Load32(base, node + 20) & 0xFFF00000) != 0xFFF00000;
+  if (const uint32_t item = drawn ? Load32(base, node + 8) : 0) {
+    const uint32_t vtable = Load32(base, item);
+    if (vtable == 0x820A54C8 || vtable == 0x820A4DE8) grawbox::GuiMenu();
+  }
+  grawbox::GuiNode(node, true);
+  __imp__sub_826B4740(ctx, base);
+  grawbox::GuiNode(node, false);
+}
 
 REX_EXTERN(__imp__sub_82591FA8);
 REX_HOOK_RAW(sub_82591FA8) {
