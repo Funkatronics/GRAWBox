@@ -51,7 +51,7 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 cmake --build $build --config $Config
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-# The native renderer, beside the program. Without its sources (native/fetch.ps1) the program still
+# The native renderer, beside the program. Without its sources (cargo xtask fetch-native) the program still
 # runs, on the emulated renderer.
 if ($SdkSource -and (Test-Path (Join-Path $tools 'rexglue-bd833a2'))) {
     $native = Join-Path $root 'native'

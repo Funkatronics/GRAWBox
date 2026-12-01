@@ -15,6 +15,9 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v5
       - name: Toolchain
@@ -26,21 +29,20 @@ jobs:
             target
           key: launcher-${{ hashFiles('Cargo.lock') }}
       - name: Font
-        shell: pwsh
-        run: ./launcher/fetch_fonts.ps1
+        run: cargo xtask fetch-fonts
       - name: Test
         run: cargo test --release --locked --workspace
       - name: Build
         working-directory: launcher
         run: cargo build --release --locked
       - name: Package
-        shell: pwsh
         run: |
-          $name = 'dev'
-          New-Item -ItemType Directory dist/GRAWBox | Out-Null
-          Copy-Item target/release/GRAWBox.exe, LICENSE, README.md dist/GRAWBox/
-          Copy-Item launcher/fonts/OFL.txt dist/GRAWBox/OFL-Rajdhani.txt
-          Compress-Archive dist/GRAWBox "dist/GRAWBox-$name-windows-x64.zip"
+          name=dev
+          mkdir -p dist/GRAWBox
+          cp target/release/GRAWBox.exe LICENSE README.md dist/GRAWBox/
+          cp launcher/fonts/OFL.txt dist/GRAWBox/OFL-Rajdhani.txt
+          # Windows' own tar writes zip files; the one on bash's path does not.
+          "$SYSTEMROOT/System32/tar.exe" -a -c -f "dist/GRAWBox-$name-windows-x64.zip" -C dist GRAWBox
       - uses: actions/upload-artifact@v5
         with:
           name: GRAWBox-windows-x64

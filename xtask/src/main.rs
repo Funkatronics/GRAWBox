@@ -2,6 +2,7 @@
 
 mod check_commit;
 mod extract;
+mod fetch;
 mod match_functions;
 
 const USAGE: &str = "\
@@ -13,6 +14,9 @@ cargo xtask <command>
     extract list <image or package>
     extract <image or package> <output folder>
                      read a disc image or title update
+    fetch-fonts      download the launcher's font into launcher/fonts
+    fetch-native <rexglue-sdk clone>
+                     get the SDK sources the native renderer is built with into .tools
     match-functions <generated A> <generated B> <address in A> [...]
                      find functions of one generated program in another
 ";
@@ -23,6 +27,8 @@ fn main() {
     let code = match arguments.first().map(String::as_str) {
         Some("check-commit") => check_commit::main(&rest),
         Some("extract") => extract::main(&rest),
+        Some("fetch-fonts") => fetch::fonts(&rest),
+        Some("fetch-native") => fetch::native(&rest),
         Some("match-functions") => match_functions::main(&rest),
         _ => {
             print!("{USAGE}");

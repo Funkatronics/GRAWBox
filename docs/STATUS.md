@@ -183,7 +183,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 
 - Portable in the ignored `.tools/`: SDK 0.11.0, LLVM 22.1.8 (22 or newer is required), CMake 3.31.8, Ninja 1.13.1. Visual
   Studio 2026 C++ tools (full or Build Tools), Windows SDK 26100, and Rust for the launcher and the tools (`cargo xtask`:
-  `check-commit`, `extract`, `match-functions`; no Python).
+  `check-commit`, `extract`, `fetch-fonts`, `fetch-native`, `match-functions`; no Python).
 - `tools/build.ps1 -Game graw1|graw2`; `tools/live.ps1` runs a build step by step with presses and captures
   (`tools/smoke.ps1`, timed pad scripts under WARP, is kept for old runs); `tools/package_test.ps1` makes a private
   test folder, `tools/snapshot.ps1` one from main. Saves make runs start near gameplay (GRAW 1 helicopter, GRAW 2

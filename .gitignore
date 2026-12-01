@@ -45,5 +45,5 @@ local.properties
 *.rdc
 captures/
 
-# Downloaded by launcher/fetch_fonts.ps1
+# Downloaded by cargo xtask fetch-fonts
 launcher/fonts/
