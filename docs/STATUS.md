@@ -20,12 +20,13 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   GRAW 1's helicopter save reaches the first mission's landing in about three minutes. The tac map does open in GRAW 2's
   training.
 - **Pause flicker (#7):** GRAW 1 after the landing, paused: single-frame streaks across the sky (violet, yellow),
-  caught by the glitch catcher (`GRAWBOX_NATIVE_GLITCH_CATCH=<prefix>`). They recur every 210 frames, on every
-  sixth run of three depth-only boxes the game draws every ~35 frames (occlusion query proxies: VS 787062ED, 36
-  indices over 8 vertices). The draws' inputs repeat (draw log from #64), and the SDK's fake query answers (1000 at
-  an end, 0 at a begin; begin and end use separate blocks) are consistent through the pause. Answering every query
-  with 1000 turns the world mostly black, so the results drive much of the picture (maybe #11 too). Next: what the
-  boxes feed.
+  caught by the glitch catcher (`GRAWBOX_NATIVE_GLITCH_CATCH=<prefix>`). In one run (with the draw log from #64)
+  they came every 210 frames, each on the first frame of a run of three depth-only boxes the game draws every ~35
+  frames (occlusion query proxies: VS 787062ED, no pixel shader, 36 indices over 8 vertices); in another the gaps
+  were 33 to 108 frames, no draw log there. The draws' inputs repeat, and the SDK's fake query answers (1000 at an
+  end, 0 at a begin; separate blocks) are consistent through the pause. A fake count of 100000 doesn't stop the
+  flashes; answering every query with 1000 turns the world mostly black (maybe #11 too). Next: the boxes' own draws
+  on the native side.
 - **Ultrawide HUD (#55) and tac map (#61):** open PRs waiting for a player test. HUD pieces move with their side of
   the picture (640 / k - 640 pixels), menus stay centred (the games' menu button and list classes: GRAW 1 0x82001428
   and 0x820007B8, GRAW 2 0x820A54C8 and 0x820A4DE8). The map is a 3D view in a 768x598 viewport at 512,64; its
