@@ -42,11 +42,12 @@ class NativeSettings : public rex::SettingOwner {
   REX_SETTING(std::string, aspect_ratio, "16:9",
               "Shape of the picture: 16:9 as the games, 21:9, 32:9, or the display's",
               rex::Allowed("16:9", "21:9", "32:9", "display"), rex::kRestart);
-  REX_SETTING(std::string, hud_layout, "centered",
-              "Menus and HUD on a wider picture: centered (16:9 in the middle) or stretched across",
-              rex::Allowed("centered", "stretched"), rex::kRestart);
+  REX_SETTING(std::string, hud_layout, "edges",
+              "HUD on a wider picture: edges (each element at the nearest edge, at its own shape; "
+              "menus stay 16:9 in the middle), centered (all 16:9 in the middle) or stretched across",
+              rex::Allowed("edges", "centered", "stretched"), rex::kRestart);
   REX_SETTING(rex::i32, hud_scale, 100,
-              "GRAW 1: size of the menus and HUD in percent, about the middle of the picture",
+              "GRAW 1: size of the HUD in percent, about the middle of the picture (menus keep theirs)",
               rex::Range{50, 100}, rex::kRestart);
   REX_SETTING(bool, vsync, true, "Wait for the display when the native renderer presents",
               rex::kRestart);
@@ -70,6 +71,12 @@ bool HudCentered();
 // The hud_scale setting as a factor, 0.5 to 1.
 double HudScale();
 void SetApp(rex::app::App* app);
+// The title's GUI drawing enters or leaves a node of its tree (grawbox_native_gui_node).
+void GuiNode(uint32_t node, bool enter);
+// The title's GUI drawing is in a menu this frame (grawbox_native_gui_menu).
+void GuiMenu();
+// Whether a menu drew in the last 100 ms (GuiMenu): the GUI map is set before a frame's menu shows.
+bool InMenu();
 void Call(uint32_t function, PPCContext& ctx, uint8_t* base,
           void (*original)(PPCContext&, uint8_t*));
 

@@ -29,6 +29,11 @@ void Store32(uint8_t* base, uint32_t address, uint32_t value) {
   value = __builtin_bswap32(value);
   std::memcpy(base + address, &value, 4);
 }
+uint32_t Load32(const uint8_t* base, uint32_t address) {
+  uint32_t value;
+  std::memcpy(&value, base + address, 4);
+  return __builtin_bswap32(value);
+}
 float LoadFloat(const uint8_t* base, uint32_t address) {
   uint32_t value;
   std::memcpy(&value, base + address, 4);
@@ -54,17 +59,39 @@ REX_HOOK_RAW(sub_8212B298) {
   __imp__sub_8212B298(ctx, base);
 }
 
+// sub_8234F9C8(node) draws a node of the GUI tree: what it holds (node + 8, through its vtable's
+// third entry), then its children. The renderer knows each HUD draw by the nodes it is in.
+REX_EXTERN(__imp__sub_8234F9C8);
+REX_HOOK_RAW(sub_8234F9C8) {
+  const uint32_t node = ctx.r3.u32;
+  // Menus have buttons (vtable 0x82001428: the front end's and the pause menu's) or a list (the
+  // save games' 0x820007B8); the HUD has neither. The renderer's HUD layout leaves menus alone.
+  // Only for a node the game draws (its own test: bit 0x80 at +24, +20 not 0xFFF.....), whose item
+  // it then calls through.
+  const bool drawn = (base[node + 24] & 0x80) && (Load32(base, node + 20) & 0xFFF00000) != 0xFFF00000;
+  if (const uint32_t item = drawn ? Load32(base, node + 8) : 0) {
+    const uint32_t vtable = Load32(base, item);
+    if (vtable == 0x82001428 || vtable == 0x820007B8) grawbox::GuiMenu();
+  }
+  grawbox::GuiNode(node, true);
+  __imp__sub_8234F9C8(ctx, base);
+  grawbox::GuiNode(node, false);
+}
+
 REX_EXTERN(__imp__sub_824C87D0);
 REX_HOOK_RAW(sub_824C87D0) {
   // SetVertexShaderConstantF(device, start, data, count) from sub_8216EAA0: the GUI's map from
   // 1280x720 pixels to clip space, c0 = (x scale, 0, 0, x offset), c1 = (0, y scale, 0, y offset).
-  // Menus and HUD go through it; the world markers don't (they stay on their targets).
+  // Menus and HUD go through it; the world markers don't (they stay on their targets). The HUD
+  // size (hud_scale) leaves menus alone: their full-screen backgrounds and scissors would shrink
+  // with it. A menu shows a frame after the map is set, so its first frame can still be scaled.
   static const double aspect = grawbox::AspectRatio();
-  static const float scale = static_cast<float>(grawbox::HudScale());
-  static const float across =
-      scale * static_cast<float>(aspect > 16.0 / 9.0 + 0.01 && grawbox::HudCentered()
-                                     ? 16.0 / 9.0 / aspect  // 16:9 in the middle
-                                     : 1.0);
+  static const float hud_scale = static_cast<float>(grawbox::HudScale());
+  static const float narrow = static_cast<float>(
+      aspect > 16.0 / 9.0 + 0.01 && grawbox::HudCentered() ? 16.0 / 9.0 / aspect  // 16:9 in the middle
+                                                            : 1.0);
+  const float scale = hud_scale != 1.0f && !grawbox::InMenu() ? hud_scale : 1.0f;
+  const float across = narrow * scale;
   if (static_cast<uint32_t>(ctx.lr) == 0x8216EB3C && (across != 1.0f || scale != 1.0f)) {
     const uint32_t c0 = ctx.r5.u32;  // on sub_8216EAA0's stack
     auto times = [&](uint32_t at, float k) {
