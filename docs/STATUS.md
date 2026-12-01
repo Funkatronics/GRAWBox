@@ -158,7 +158,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 - `app.cache_root` is empty by default, which keeps no shader cache.
 - `patches/rexglue-0.11.0-freed-page-resolve.patch` (graw360 issue #1) fixed GRAW 1's HUD noise.
 - A driver module must call `rexglue_link_host_allocator`, or the program dies with heap corruption.
-- Translate before CMake configures, or the sources are left out. A build caches the SDK's path: `tools/build.ps1` sets it.
+- Translate before CMake configures, or the sources are left out. A build caches the SDK's path: `cargo xtask build` sets it.
 - Buttons, GRAW 2 from its control screen: LT aim, RT fire, LB engagement mode, RB camera side and command view, BACK map,
   left stick press stance, right stick press scope, d-pad left/right speaker, up/down orders, A reload and fire mode, B weapons,
   X vision, Y action. GRAW 1: A, B (a tap swaps weapons) and Y the same by a review; the rest not checked.
@@ -186,7 +186,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   `check-commit`, `extract`, `fetch-fonts`, `fetch-native`, `match-functions`; no Python).
 - New clone: create `.git/private-words` (names, host names) and `.git/blocked-attribution` (attribution phrases), one
   entry per line, then `cargo xtask check-commit --install` for the hooks. Both files are untracked and required.
-- `tools/build.ps1 -Game graw1|graw2`; `tools/live.ps1` runs a build step by step with presses and captures
+- `cargo xtask build graw1|graw2`; `tools/live.ps1` runs a build step by step with presses and captures
   (`tools/smoke.ps1`, timed pad scripts for CPU runs, is kept for old runs); `tools/package_test.ps1` makes a private
   test folder, `tools/snapshot.ps1` one from main. Saves make runs start near gameplay (GRAW 1 helicopter, GRAW 2
   training).

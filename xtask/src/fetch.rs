@@ -24,7 +24,7 @@ const SDK_COMMIT: &str = "bd833a2";
 const SDK_PATHS: &[&str] = &["include", "src/graphics", "src/core", "thirdparty/dxbc", "LICENSE"];
 const SDK_PATCHES: &[&str] = &["0021-", "0022-", "switch"];
 
-fn root() -> PathBuf {
+pub(crate) fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
@@ -109,7 +109,7 @@ fn fetch_native(sdk: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn run(command: &mut Command) -> Result<(), String> {
+pub(crate) fn run(command: &mut Command) -> Result<(), String> {
     let program = command.get_program().to_string_lossy().into_owned();
     let status = command.status().map_err(|e| format!("{program}: {e}"))?;
     if status.success() { Ok(()) } else { Err(format!("{program} failed ({status})")) }

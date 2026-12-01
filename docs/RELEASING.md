@@ -28,7 +28,7 @@ Asset names keep this pattern so update tools (Obtainium) can match them: `GRAWB
 1. `prod` is up to date with `main` through a pull request, it is checked out, and the tree is clean and pushed
    (the script checks the last two).
 2. The owner's files are extracted to `private/graw1/` and `private/graw2/` (`disc/`, `update/`), as for
-   `tools/build.ps1`.
+   `cargo xtask build`.
 3. `gh auth status` shows a login that can create releases on the repository.
 4. Release notes in `private/release/notes-vX.Y.Z.md`: what changed since the last release, known issues
    (docs/STATUS.md), and how to start (unzip, run GRAWBox.exe, add your own disc image and title update).
