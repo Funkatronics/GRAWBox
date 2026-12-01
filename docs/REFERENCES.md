@@ -46,7 +46,7 @@ Researched 2026-11-24 by reading docs and source. Nothing has been built or run 
 - Best assets: FINDINGS (executables, function lists, jump tables), the D3D function map in
   NATIVE_RENDERER.md, root causes in CROSSCOM.md, TACMAP.md and BORDER.md, the hand-off code
   (`graw_loader`, `graw_process`), autopilot, `check_switch_tables.py`, `find_missed_functions.py`,
-  resolve comparison tools.
+  resolve comparison tools (Python, read for their method; our own tools are `cargo xtask` commands).
 
 **COGBox** (Gears 1-3 and Judgment; MIT, third-party notices per folder)
 - UX reference. C++/Dear ImGui/SDL3 launcher, about 24,000 lines, much of it Gears-specific (online,

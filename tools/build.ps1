@@ -2,7 +2,7 @@
 #   tools/build.ps1 -Game graw1|graw2 [-Config Release|RelWithDebInfo|Debug] [-Sdk <folder>]
 #                   [-SdkSource <rexglue-sdk clone>]   also builds the native renderer
 # Needs Visual Studio C++ tools, the portable tools in .tools/, and the disc and title update
-# extracted with tools/x360_extract.py to private/<game>/disc and private/<game>/update.
+# extracted with `cargo xtask extract` to private/<game>/disc and private/<game>/update.
 # The default SDK is .tools/rexglue-grawbox: v0.11.0 with patches/ applied, Release only.
 [CmdletBinding()]
 param(
@@ -51,7 +51,7 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 cmake --build $build --config $Config
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-# The native renderer, beside the program. Without its sources (native/fetch.ps1) the program still
+# The native renderer, beside the program. Without its sources (cargo xtask fetch-native) the program still
 # runs, on the emulated renderer.
 if ($SdkSource -and (Test-Path (Join-Path $tools 'rexglue-bd833a2'))) {
     $native = Join-Path $root 'native'
