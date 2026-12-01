@@ -186,8 +186,8 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   `check-commit`, `extract`, `fetch-fonts`, `fetch-native`, `match-functions`; no Python).
 - New clone: create `.git/private-words` (names, host names) and `.git/blocked-attribution` (attribution phrases), one
   entry per line, then `cargo xtask check-commit --install` for the hooks. Both files are untracked and required.
-- `cargo xtask build graw1|graw2`; `tools/live.ps1` runs a build step by step with presses and captures
-  (the old timed pad scripts are gone with smoke.ps1); `tools/package_test.ps1` makes a private
+- `cargo xtask build graw1|graw2`; `tools/live.ps1` runs a build step by step with presses
+  and captures; `tools/package_test.ps1` makes a private
   test folder, `tools/snapshot.ps1` one from main. Saves make runs start near gameplay (GRAW 1 helicopter, GRAW 2
   training).
 - `GRAWBOX_NATIVE_PROMPT_DUMP=<folder>` writes small textures, to find button prompts.
