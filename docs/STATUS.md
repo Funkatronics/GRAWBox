@@ -1,14 +1,14 @@
 # Status
 
-Updated 2026-11-30. "WARP" is the software GPU automated runs used until 2026-11-29; "tester" is a person on a real
+Updated 2026-11-30. "CPU runs" are automated runs drawn on the CPU, used until 2026-11-29; "tester" is a person on a real
 GPU. Since 2026-11-30 automated runs use a real GPU too.
 
 ## Real GPU runs (from 2026-11-30)
 
-- Findings from WARP runs (0.2 to 2 fps) are suspect where timing matters: frame cap, stalls, HUD and loading
+- Findings from CPU runs (0.2 to 2 fps) are suspect where timing matters: frame cap, stalls, HUD and loading
   behaviour, scripted input. Check them again before building on them.
-- Both games run at a steady 60 fps at 1280x720 in their first gameplay saves, the GPU about half busy. A Remote
-  Desktop session can hold presents to about 30 fps: measure frame rates on a local display.
+- Both games run at a steady 60 fps at 1280x720 in their first gameplay saves, the GPU about half busy. A remote
+  session can hold presents to about 30 fps: measure frame rates on a local display.
 - Test runs: `tools/live.ps1` (start, press, shot, stop) drives a game step by step, a press at a time, with a capture
   to decide the next; the autopilot driver reads presses from a file while the game runs. The timed pad scripts are
   not used any more. Runs are at 1280x720 unless the work needs more, with `grawbox-recipes.bin` beside the program
@@ -45,7 +45,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   games' own shaders from `NewYetiShadersX360.sdf` warm pixel stages before play; on a real GPU the fresh-cache shader
   waits went from 116 ms to 16 ms. Drawn shaders patched from disc ones are rebuilt from the .sdf too: the recipe keeps
   the disc entry and XOR deltas of the patched dwords, checked against the drawn hash. From an hour's soak of each game
-  (WARP): GRAW 1 501 recipes, 98 of 104 vertex and 142 of 287 pixel shaders as patches; GRAW 2 566 recipes, 168 of 180
+  (CPU runs): GRAW 1 501 recipes, 98 of 104 vertex and 142 of 287 pixel shaders as patches; GRAW 2 566 recipes, 168 of 180
   vertex and 139 of 312 pixel. The rest matched no disc shader and are still built when first drawn.
   Whether recipe files ship in releases is the owner's call; `tools/release.ps1` takes `private/recipes/<game>.bin`.
 - **Long stalls** (#34): the game thread waiting for other game threads (WaitForMultipleObjects in what looks like the
@@ -67,7 +67,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 ## Open
 
 - **GRAW 1: flicker and corrupted graphics while paused**, started by switching to another window; stays after returning and
-  ends when unpausing (tester). Not reproduced on WARP: pausing, minimizing, restoring and changing focus, windowed and
+  ends when unpausing (tester). Not reproduced in CPU runs: pausing, minimizing, restoring and changing focus, windowed and
   fullscreen, stayed clean. Not seen in GRAW 2. It stops while the snipping tool is open, so there is no capture. The
   tester's log shows the paused game drawing steadily at 60 fps, with the game thread's wait for the renderer dropping
   from 13 ms to under 0.3 ms partway through the pause. Suspects: a race between the threads, the post-processing, the
@@ -79,7 +79,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 - **Pause flicker, details (tester):** fast, moving, polygonal flashes, mostly bright green, sometimes blue, against the
   sky; starts after a few seconds paused (alt-tab is not needed); native only. Not changed by: GPU serialized, one
   submission per frame, texture capture order off, haze off or original, 720p, general resolves, a vertex copy for
-  every draw, one thread, post off, vsync off. Not seen on WARP (paused GRAW 1 training, 5 captured frames).
+  every draw, one thread, post off, vsync off. Not seen in CPU runs (paused GRAW 1 training, 5 captured frames).
   A phone video (GRAW 1 training street, paused) shows single-frame vertex explosions from the screen centre: a
   yellow-green beam into the sky, a magenta polygon over the horizon. Not changed by hashing whole shaders (e48f150).
   GRAW 1 issues no LOAD_ALU_CONSTANT there. Parked until it can be tested at full speed on more systems.
@@ -105,38 +105,38 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   B held and the d-pad scroll the weapons; a tap goes back to the last. There is no sprint.
 - GRAW 1 prompts still showing the pad: X, Y, triggers, BACK, in-text icons.
 - Native renderer: no occlusion queries (a fixed count is reported); Vulkan not brought over; system dialogs not tested.
-- **Field of view: done for both games** (games/*-campaign/src/camera.cpp, launcher slider 75 to 150 %, both checked on
-  WARP at 130 %; GRAW 1: sub_8212B298 called from sub_82181F58 at 0x82181FEC, camera at view+592). GRAW 2 builds each view's projection in sub_82351AB8 with sub_8232F0D0 from the camera object at
+- **Field of view: done for both games** (games/*-campaign/src/camera.cpp, launcher slider 75 to 150 %, both checked in
+  CPU runs at 130 %; GRAW 1: sub_8212B298 called from sub_82181F58 at 0x82181FEC, camera at view+592). GRAW 2 builds each view's projection in sub_82351AB8 with sub_8232F0D0 from the camera object at
   view+604: +72 four times the vertical half angle (1.5 to 1.6 in play), +76 near 0.1, +80 far 2100, +88 a 4x4 with
   rows right, forward, up, position. sub_823CFA98(camera, view+24) makes the view matrix; the view-projection and
   frustum planes follow from it, so culling matches. The main view object was 0x40280FB0 in every run.
   GRAW 1: the same design (sub_8212B298 from sub_82181F58 at 0x82181FEC, camera at view+592, constant 0x8209AE90).
 - **Camera distance** (GRAW 2, wanted): moving the camera back along its forward row inside sub_823CFA98 works
-  (1.5 m on WARP) but goes into walls: at the first mission's start the eye ends inside the low wall behind the player
+  (1.5 m in CPU runs) but goes into walls: at the first mission's start the eye ends inside the low wall behind the player
   and the lower half of the picture is black. The game's camera controller keeps the eye out of walls, so the distance
   has to change there. Next: watch the camera position (+88) for the writer (hardware breakpoint, as below) and walk
   up to the controller's distance.
-- **Ultrawide: first version for GRAW 2** (launcher Aspect ratio: 16:9, 21:9, 32:9, display; checked on WARP at 21:9 in
+- **Ultrawide: first version for GRAW 2** (launcher Aspect ratio: 16:9, 21:9, 32:9, display; checked in CPU runs at 21:9 in
   a 16:9 window, letterboxed). The camera gets the aspect with its vertical field of view kept (camera.cpp, also
   view+600); the game still draws 1280x720 squeezed across, and the native renderer stretches it back when it
   presents (--graw_native_aspect). Culling and the HUD's world markers follow the camera, so they line up.
   Menus and HUD: the GUI's pixel-to-clip map (sub_8237C410 -> sub_82591FA8, c0..c3) is scaled across by 16:9 over
   the aspect about the middle (camera.cpp), so menus and HUD keep their shapes in a 16:9 area in the centre (checked
-  on WARP at 21:9, front end and play). World markers are drawn apart from that map and stay on their targets.
+  in CPU runs at 21:9, front end and play). World markers are drawn apart from that map and stay on their targets.
   The GUI's widgets sit at fixed 1280-wide positions: a wider root (+0x20 of the root sub_826B57A8 draws) does not
   move them, so HUD at the screen edges would need moving widgets one by one (a per-draw squeeze, stashed locally,
   split menu buttons).
   Left: the picture has only the 16:9 image's pixels across (later: a draw scale per axis); the emulated renderer
   shows the squeezed picture (F9 is a test feature); world markers, the aim reticle and target highlights come out
   stretched across (user report): they need narrowing about their own centres. GRAW 1 done the same way (aspect at
-  view+588; GUI map from sub_8216EAA0 via sub_824C87D0 at 0x8216EB3C; checked on WARP at 21:9); its loading-screen
+  view+588; GUI map from sub_8216EAA0 via sub_824C87D0 at 0x8216EB3C; checked in CPU runs at 21:9); its loading-screen
   logo is stretched too (another path).
   User report (GRAW 2, ultrawide): yellow objective squares correct; aim reticle, red enemy highlights and the tac map
-  stretched across; the loading screen (black, small round logo bottom right) stretched, low priority. Measured on
-  WARP at 21:9: reticle ticks 42 px from the middle across, 30 up and down (16:9: 42 both). Cause: the reticle is drawn
+  stretched across; the loading screen (black, small round logo bottom right) stretched, low priority. Measured in
+  CPU runs at 21:9: reticle ticks 42 px from the middle across, 30 up and down (16:9: 42 both). Cause: the reticle is drawn
   with its own fixed 16:9 projection in c4..c7 (c4.x 1.125, c5.z 2; the main camera's draws carry the wide one). The
   native renderer now scales the x row of any draw whose c4..c7 projection is 16:9 on a wider picture (draw.cpp,
-  OverlayIs16x9): reticle checked square on WARP.
+  OverlayIs16x9): reticle checked square in CPU runs.
   Tester (e4e9102, real GPU, ultrawide): fully playable in both games. Reticle, target outlines and GRAW 2 intel
   (objectives, ally and enemy highlights, direction arrows) correct; GRAW 2 intel uses the whole wide picture. Stretched
   HUD option works. Left: tac maps stretched in both games (tolerable); GRAW 1 intel markers and arrows stay inside the
@@ -171,16 +171,16 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 - GRAW 2's shadow atlas is 1024x1024 `k_16_16` with three mip levels, each a resolve with exponent bias -5. Its shaders' c104 and
   c105 are loaded once per screen tile, predicated; the first tile's are used.
 - GRAW 2's HUD clips with a depth mask that only color clears of the same EDRAM tiles reset (`RenderTargets::FillDepths`).
-- On WARP the emulated renderer shows a black 3D world; native does not.
+- In CPU runs the emulated renderer shows a black 3D world; native does not.
 
 ## Launcher
 
-- `launcher/` (Rust, egui on Direct3D 12 through wgpu; chosen because this VM has no OpenGL 2): Play, Graphics, Controls,
+- `launcher/` (Rust, egui on Direct3D 12 through wgpu; chosen because the test machine had no OpenGL 2): Play, Graphics, Controls,
   Game files. Imports a disc image or title update (recognised by its files; free space checked; the reader, `x360/`, is
   shared with `cargo xtask extract` and lists the same files for both discs and updates), or
   uses a folder already extracted. Before starting a game it checks the SHA-1 of the executables and updates the port is
   made from. Writes `grawbox-keys.txt` and passes the settings as arguments. Layout: `programs/<game>/` (the port), `games/<game>/{game,user,cache}`, `settings.toml`.
-- On WARP: the window, the tabs and Play (GRAW 2 started at 1440p with the launcher's keys). Not yet: importing through the
+- In CPU runs: the window, the tabs and Play (GRAW 2 started at 1440p with the launcher's keys). Not yet: importing through the
   window, key capture, a real GPU. How players get the programs is not settled.
 
 ## Toolchain and tests
@@ -191,7 +191,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 - New clone: create `.git/private-words` (names, host names) and `.git/blocked-attribution` (attribution phrases), one
   entry per line, then `cargo xtask check-commit --install` for the hooks. Both files are untracked and required.
 - `tools/build.ps1 -Game graw1|graw2`; `tools/live.ps1` runs a build step by step with presses and captures
-  (`tools/smoke.ps1`, timed pad scripts under WARP, is kept for old runs); `tools/package_test.ps1` makes a private
+  (`tools/smoke.ps1`, timed pad scripts for CPU runs, is kept for old runs); `tools/package_test.ps1` makes a private
   test folder, `tools/snapshot.ps1` one from main. Saves make runs start near gameplay (GRAW 1 helicopter, GRAW 2
   training).
 - `GRAWBOX_NATIVE_PROMPT_DUMP=<folder>` writes small textures, to find button prompts.
