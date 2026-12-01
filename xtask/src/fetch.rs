@@ -15,7 +15,8 @@ const FONTS: &[(&str, &str)] = &[
     ("Rajdhani-Bold.ttf", "691470dd3286a14e9677940d0bf75796179841ba5215cbda1a2c8910a3226afd"),
     ("OFL.txt", "f62ef357d3a1c3d27edd35a6e1ba350e8a8d13499797964eeadefbf0b3b15d1f"),
 ];
-const FONT_URL: &str = "https://github.com/google/fonts/raw/main/ofl/rajdhani/";
+/// A fixed google/fonts commit, so the files cannot change under the checksums.
+const FONT_URL: &str = "https://github.com/google/fonts/raw/3be84ecb1cb6f259e6766badc72d86fcb28f5232/ofl/rajdhani/";
 
 /// The ReXGlue SDK commit the native renderer is built with, the paths it takes from it, and the
 /// patches (in native/patches) applied on top, in order.
@@ -52,7 +53,7 @@ fn fetch_fonts(dir: &Path) -> Result<(), String> {
     for (name, hash) in FONTS {
         let path = dir.join(name);
         if file_hash(&path).as_deref() != Some(*hash) {
-            run(Command::new("curl").args(["--fail", "--silent", "--show-error", "--location", "--output"])
+            run(Command::new("curl").args(["--fail", "--silent", "--show-error", "--location", "--retry", "3", "--connect-timeout", "30", "--output"])
                 .arg(&path)
                 .arg(format!("{FONT_URL}{name}")))?;
         }
