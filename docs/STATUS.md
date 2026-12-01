@@ -58,7 +58,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   the disc entry and XOR deltas of the patched dwords, checked against the drawn hash. From an hour's soak of each game
   (CPU runs): GRAW 1 501 recipes, 98 of 104 vertex and 142 of 287 pixel shaders as patches; GRAW 2 566 recipes, 168 of 180
   vertex and 139 of 312 pixel. The rest matched no disc shader and are still built when first drawn.
-  Whether recipe files ship in releases is the owner's call; `tools/release.ps1` takes `private/recipes/<game>.bin`.
+  Whether recipe files ship in releases is the owner's call; `cargo xtask release` takes `private/recipes/<game>.bin`.
 - **Long stalls** (#34): the game thread waiting for other game threads (WaitForMultipleObjects in what looks like the
   main loop, `sub_822451F8` in GRAW 1). The stall sampler logs where the game thread was and which other threads were
   busy; the next playtest should say what the main thread waits for.
