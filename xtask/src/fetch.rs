@@ -3,7 +3,7 @@
 //!     cargo xtask fetch-fonts
 //!     cargo xtask fetch-native <rexglue-sdk clone>
 //!
-//! Downloads use the `curl` that ships with Windows, so the tools take no HTTP crate.
+//! Downloads use the first `curl` on the path (Windows ships one), so the tools take no HTTP crate.
 
 use std::fs;
 use std::path::{Path, PathBuf};
