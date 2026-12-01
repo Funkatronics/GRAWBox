@@ -259,7 +259,7 @@ impl App {
                 });
                 row(ui, "Fullscreen", "", |ui| { ui.checkbox(&mut s.fullscreen, ""); });
                 row(ui, "VSync", "", |ui| { ui.checkbox(&mut s.vsync, ""); });
-                row(ui, "Frame rate", "60 is the games' own. Unlocked runs as fast as your display refreshes with VSync on, or as fast as your machine can without it. The games keep real time either way.", |ui| {
+                row(ui, "Frame rate", "60 is the games' own. Unlocked runs as fast as your display refreshes with VSync on, or as fast as your machine can without it. Experimental: game speed checked in a few scenes only. With the emulated renderer (F9) Unlocked ignores VSync.", |ui| {
                     choice(ui, &mut s.frame_rate, &[("60", "60"), ("unlocked", "Unlocked")]);
                 });
                 row(ui, "Prepare shaders at start", "Native renderer. Builds the shaders the game is known to use before play starts, with a progress bar. The first start takes longest; later starts reuse the cache.", |ui| { ui.checkbox(&mut s.prepare_shaders, ""); });

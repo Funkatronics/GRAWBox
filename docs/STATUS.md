@@ -87,7 +87,9 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   `--gpu.vsync=false` (every millisecond) GRAW 2 ran at 115-160 fps and GRAW 1 at 175-195 fps, both keeping real time
   (GRAW 2's training intro, GRAW 1's helicopter ride). The earlier "still 60 with a 1 kHz vblank" was the native present
   blocking on a 60 Hz display (VSync on, or a composited window; window captures force composition). Launcher setting:
-  Frame rate 60 or Unlocked. Not yet checked at 120+: AI, physics, vehicles, input, a high refresh display.
+  Frame rate 60 or Unlocked. Not yet checked at 120+: AI, physics, vehicles, input, a high refresh display. Unlocked
+  also turns off the SDK presenter's VSync (it reads `gpu.vsync`), so the emulated renderer and system dialogs tear
+  with the VSync box ticked.
 - **GRAW 1: shadow triangles in the air** by some barrels, seen in one run and not again; not on emulated then. Transient.
 - **One GRAW 1 squadmate loses weapon, outline and marker** together. Not frame rate or occlusion queries. graw360 #7.
 - **GRAW 1 world went mostly black** once, late in the first mission, on the emulated renderer. Cause not known.
