@@ -73,7 +73,7 @@ REXCVAR_DEFINE_STRING(graw_native_hud_layout, "", "GRAW native",
                       "game hook: centered or stretched)");
 REXCVAR_DEFINE_STRING(graw_native_hud_trace, "", "GRAW native",
                       "Debug, with --graw_native_hud_layout=edges: writes each frame's HUD quads to "
-                      "this file, as the game placed them and as moved (tools/check_hud.py)");
+                      "this file, as the game placed them and as moved (cargo xtask check-hud)");
 REXCVAR_DEFINE_DOUBLE(graw_native_aspect, 0.0, "GRAW native",
                       "Width over height the picture is shown at (0: the image's own); a wider one "
                       "stretches it across, for a game drawing that aspect into 1280x720");

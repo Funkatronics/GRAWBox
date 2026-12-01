@@ -1,6 +1,7 @@
 //! The project's tools, run from anywhere in the repository as `cargo xtask <command>`.
 
 mod check_commit;
+mod check_hud;
 mod extract;
 mod fetch;
 mod match_functions;
@@ -11,6 +12,8 @@ cargo xtask <command>
     check-commit [--all | --message F | --install]
                      refuse commits that would publish game files, generated code, secrets or
                      personal details (see check-commit --help)
+    check-hud <trace file> [--aspect 2.333]
+                     check a HUD trace from the edges layout (--graw_native_hud_trace)
     extract list <image or package>
     extract <image or package> <output folder>
                      read a disc image or title update
@@ -26,6 +29,7 @@ fn main() {
     let rest = arguments.get(1..).unwrap_or_default().to_vec();
     let code = match arguments.first().map(String::as_str) {
         Some("check-commit") => check_commit::main(&rest),
+        Some("check-hud") => check_hud::main(&rest),
         Some("extract") => extract::main(&rest),
         Some("fetch-fonts") => fetch::fonts(&rest),
         Some("fetch-native") => fetch::native(&rest),
