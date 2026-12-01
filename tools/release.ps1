@@ -1,6 +1,6 @@
 # Builds a GRAWBox release from a clean checkout and, with -Publish, tags it and uploads it to GitHub.
 #   tools/release.ps1 -Version 0.1.0 -SdkSource <rexglue-sdk clone> [-Notes <file>] [-SkipBuild] [-Publish] [-Prerelease]
-# Needs everything tools/build.ps1 needs (Visual Studio C++ tools, .tools/, the owner's extracted files in
+# Needs everything cargo xtask build needs (Visual Studio C++ tools, .tools/, the owner's extracted files in
 # private/<game>/), Rust (cargo), and for -Publish the GitHub CLI (gh), logged in. See docs/RELEASING.md.
 # The zip holds GRAWBox.exe and the built programs (with their recompiled code) and never any game file.
 [CmdletBinding()]
@@ -43,7 +43,7 @@ if (-not $SkipBuild) {
     if (-not $SdkSource) { Fail '-SdkSource is needed to build the native renderer' }
     foreach ($game in 'graw1', 'graw2') {
         Step "building $game"
-        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\build.ps1') -Game $game -SdkSource $SdkSource
+        cargo xtask build $game --sdk-source $SdkSource
         if ($LASTEXITCODE) { Fail "$game build failed" }
     }
     Step 'building the launcher'

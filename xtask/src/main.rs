@@ -1,5 +1,6 @@
 //! The project's tools, run from anywhere in the repository as `cargo xtask <command>`.
 
+mod build;
 mod check_commit;
 mod extract;
 mod fetch;
@@ -8,6 +9,8 @@ mod match_functions;
 const USAGE: &str = "\
 cargo xtask <command>
 
+    build <graw1|graw2> [--config C] [--sdk F] [--sdk-source <rexglue-sdk clone>]
+                     translate and build a game program (see build --help)
     check-commit [--all | --message F | --install]
                      refuse commits that would publish game files, generated code, secrets or
                      personal details (see check-commit --help)
@@ -25,6 +28,7 @@ fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let rest = arguments.get(1..).unwrap_or_default().to_vec();
     let code = match arguments.first().map(String::as_str) {
+        Some("build") => build::main(&rest),
         Some("check-commit") => check_commit::main(&rest),
         Some("extract") => extract::main(&rest),
         Some("fetch-fonts") => fetch::fonts(&rest),

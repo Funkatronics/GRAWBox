@@ -1,5 +1,5 @@
 # GRAW 1 campaign: Yeti_Final_Xenon.exe with title update 0.0.2.1 (title 555307D5).
-# tools/build.ps1 stages the player's own files; nothing from them belongs in this repository.
+# cargo xtask build stages the player's own files; nothing from them belongs in this repository.
 
 [project]
 name = "graw1_campaign"
