@@ -14,8 +14,4 @@ eframe = { version = "0.37", default-features = false, features = ["wgpu", "defa
 rfd = { version = "0.18", default-features = false }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
-
-[profile.release]
-opt-level = "s"
-lto = true
-strip = true
+x360 = { package = "grawbox-x360", path = "../x360" }

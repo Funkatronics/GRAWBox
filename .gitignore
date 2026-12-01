@@ -44,7 +44,6 @@ local.properties
 *.dmp
 *.rdc
 captures/
-__pycache__/
 
-# Downloaded by launcher/fetch_fonts.ps1
+# Downloaded by cargo xtask fetch-fonts
 launcher/fonts/
