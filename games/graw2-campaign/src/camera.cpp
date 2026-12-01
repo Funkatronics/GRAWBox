@@ -29,7 +29,9 @@ const bool grawbox::kTitleWidens = true;
 
 REX_EXTERN(__imp__sub_8232F0D0);
 REX_HOOK_RAW(sub_8232F0D0) {
-  if (static_cast<uint32_t>(ctx.lr) == 0x82351B7C) {
+  // Only views of the whole picture (their own aspect 16:9): the tactical map's, in part of it
+  // (768x598), keeps its own; the renderer narrows its viewport instead (SqueezeViewport).
+  if (static_cast<uint32_t>(ctx.lr) == 0x82351B7C && std::fabs(ctx.f2.f64 - 16.0 / 9.0) < 0.01) {
     static const double scale = grawbox::Settings().field_of_view.Get() / 100.0;
     if (scale != 1.0) ctx.f1.f64 = 4.0 * std::atan(std::tan(ctx.f1.f64 * 0.25) * scale);
     static const double aspect = grawbox::AspectRatio();
