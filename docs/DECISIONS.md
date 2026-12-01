@@ -44,7 +44,7 @@
 
 ## Releases are built locally
 
-Releases are built on the developer's machine with tools/release.ps1 and uploaded with gh (docs/RELEASING.md), not by
+Releases are built on the developer's machine with cargo xtask release and uploaded with gh (docs/RELEASING.md), not by
 CI: the programs are built from the owner's game files, which stay on that machine. CI builds and tests the launcher only.
 A private repository with the files for CI can replace this later.
 
@@ -63,4 +63,4 @@ translation variants and render state. Drawn shaders that the SDK patched when b
 fields) are stored as the disc entry's index and, per changed dword, the XOR with the player's copy: only the bits of
 the fields set at bind, never instruction words. Every rebuilt shader is checked against its recorded hash. Recipe
 files are kept out of the repository (`private/recipes/`); whether releases ship them is the owner's call, and
-`tools/release.ps1` includes them only when they are there.
+`cargo xtask release` includes them only when they are there.

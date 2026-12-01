@@ -1,4 +1,4 @@
-# Builds and tests the launcher. Releases are made with tools/release.ps1 (docs/RELEASING.md): they need the
+# Builds and tests the launcher. Releases are made with cargo xtask release (docs/RELEASING.md): they need the
 # game programs, which CI cannot build.
 name: launcher
 

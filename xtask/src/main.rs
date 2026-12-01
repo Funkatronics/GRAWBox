@@ -6,6 +6,7 @@ mod extract;
 mod fetch;
 mod match_functions;
 mod recipes;
+mod release;
 
 const USAGE: &str = "\
 cargo xtask <command>
@@ -25,6 +26,8 @@ cargo xtask <command>
                      merge playtest pipeline stores into a recipe file
     match-functions <generated A> <generated B> <address in A> [...]
                      find functions of one generated program in another
+    release <X.Y.Z> [--sdk-source F] [--notes F] [--skip-build] [--publish] [--prerelease]
+                     build the release zip; --publish tags and uploads it (docs/RELEASING.md)
 ";
 
 fn main() {
@@ -37,6 +40,7 @@ fn main() {
         Some("fetch-fonts") => fetch::fonts(&rest),
         Some("fetch-native") => fetch::native(&rest),
         Some("make-recipes") => recipes::main(&rest),
+        Some("release") => release::main(&rest),
         Some("match-functions") => match_functions::main(&rest),
         _ => {
             print!("{USAGE}");
