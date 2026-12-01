@@ -84,11 +84,15 @@ REX_HOOK_RAW(sub_8234F9C8) {
 // (the squad screen at a personnel truck would otherwise be spread to the edges).
 REX_EXTERN(__imp__sub_82343860);
 REX_HOOK_RAW(sub_82343860) {
+  // Restores the screen it was called in, should one screen ever draw another.
+  thread_local int current = -1;
+  const int outer = current;
   const uint32_t id = Load32(base, ctx.r3.u32 + 0x14);
-  const bool hud = id == 0xB1676224 || id == 0x0D9413A9 || id == 0x5288795F;
-  grawbox::GuiScreen(hud ? 1 : 0);
+  current = id == 0xB1676224 || id == 0x0D9413A9 || id == 0x5288795F ? 1 : 0;
+  grawbox::GuiScreen(current);
   __imp__sub_82343860(ctx, base);
-  grawbox::GuiScreen(-1);
+  current = outer;
+  grawbox::GuiScreen(outer);
 }
 
 REX_EXTERN(__imp__sub_824C87D0);
