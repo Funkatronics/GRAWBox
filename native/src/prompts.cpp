@@ -106,6 +106,9 @@ constexpr Cell kGraw1Hud[] = {
 };
 constexpr Cell kWholeA[] = {{"menu_a", 0, 0, 32, 32, 1, 1, 28, 28}};
 constexpr Cell kWholeB[] = {{"menu_b", 0, 0, 32, 32, 1, 1, 28, 28}};
+// GRAW 1's menu X and Y (the load and save lists), the same shape. Keys as in play: no menu keys.
+constexpr Cell kWholeX[] = {{"x", 0, 0, 32, 32, 1, 1, 28, 28}};
+constexpr Cell kWholeY[] = {{"y", 0, 0, 32, 32, 1, 1, 28, 28}};
 
 // Entries with hash 0 only make textures of that size show up in the log.
 constexpr Sheet kSheets[] = {
@@ -113,6 +116,8 @@ constexpr Sheet kSheets[] = {
     {0x97B5A183CB0ABE72ull, xenos::TextureFormat::k_DXT2_3, 1024, 512, false, kGraw2Hud},
     {0x07B5160213F13C00ull, xenos::TextureFormat::k_DXT2_3, 32, 32, false, kWholeA},
     {0x34D222E8E813A554ull, xenos::TextureFormat::k_DXT2_3, 32, 32, false, kWholeB},
+    {0x9E3C28C1A3E2A139ull, xenos::TextureFormat::k_DXT2_3, 32, 32, false, kWholeX},
+    {0xB3280B4AC0C1A088ull, xenos::TextureFormat::k_DXT2_3, 32, 32, false, kWholeY},
     {0xA9CDF1F3B2007BF3ull, xenos::TextureFormat::k_DXT2_3, 128, 128, false, kGraw1Hud},
 };
 
