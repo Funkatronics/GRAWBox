@@ -23,10 +23,12 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   caught by the glitch catcher (`GRAWBOX_NATIVE_GLITCH_CATCH=<prefix>`). In one run (with the draw log from #64)
   they came every 210 frames, each on the first frame of a run of three depth-only boxes the game draws every ~35
   frames (occlusion query proxies: VS 787062ED, no pixel shader, 36 indices over 8 vertices); in another the gaps
-  were 33 to 108 frames, no draw log there. The draws' inputs repeat, and the SDK's fake query answers (1000 at an
-  end, 0 at a begin; separate blocks) are consistent through the pause. A fake count of 100000 doesn't stop the
-  flashes; answering every query with 1000 turns the world mostly black (maybe #11 too). Next: the boxes' own draws
-  on the native side.
+  were 33 to 108 frames, no draw log there. Without a capture folder (no debug polling) the gaps are all multiples
+  of 42 frames: the paused 14-frame pass (418 draws on the depth target `10000410` instead of 87/237) and the three
+  kinds of paused frame. The draws' inputs repeat, and the SDK's fake query answers are consistent through the pause.
+  Not the cause: the query value (100000 doesn't stop it), the boxes' own draws (skipping them doesn't), the
+  polling. Answering every query with 1000 turns the world mostly black (maybe #11 too). Next: what the 14-frame
+  pass writes that the flash frame's draws read.
 - **Ultrawide HUD (#55) and tac map (#61):** open PRs waiting for a player test. HUD pieces move with their side of
   the picture (640 / k - 640 pixels), menus stay centred (the games' menu button and list classes: GRAW 1 0x82001428
   and 0x820007B8, GRAW 2 0x820A54C8 and 0x820A4DE8). The map is a 3D view in a 768x598 viewport at 512,64; its
