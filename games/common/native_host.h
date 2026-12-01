@@ -46,6 +46,9 @@ class NativeSettings : public rex::SettingOwner {
               "HUD on a wider picture: edges (each element at the nearest edge, at its own shape; "
               "menus stay 16:9 in the middle), centered (all 16:9 in the middle) or stretched across",
               rex::Allowed("edges", "centered", "stretched"), rex::kRestart);
+  REX_SETTING(rex::i32, hud_scale, 100,
+              "GRAW 1: size of the HUD in percent, about the middle of the picture (menus keep theirs)",
+              rex::Range{50, 100}, rex::kRestart);
   REX_SETTING(bool, vsync, true, "Wait for the display when the native renderer presents",
               rex::kRestart);
   REX_SETTING(bool, prepare_shaders, true,
@@ -65,11 +68,15 @@ NativeSettings& Settings();
 double AspectRatio();
 // Whether menus and HUD are kept 16:9 in the middle of a wider picture (hud_layout).
 bool HudCentered();
+// The hud_scale setting as a factor, 0.5 to 1.
+double HudScale();
 void SetApp(rex::app::App* app);
 // The title's GUI drawing enters or leaves a node of its tree (grawbox_native_gui_node).
 void GuiNode(uint32_t node, bool enter);
 // The title's GUI drawing is in a menu this frame (grawbox_native_gui_menu).
 void GuiMenu();
+// Whether a menu drew this frame or the last (GuiMenu): the GUI map is set before a menu draws.
+bool InMenu();
 void Call(uint32_t function, PPCContext& ctx, uint8_t* base,
           void (*original)(PPCContext&, uint8_t*));
 
@@ -78,6 +85,8 @@ extern const GrawboxTitle kTitle;
 // Whether the title's camera takes the aspect_ratio setting (its camera.cpp); without it the
 // picture stays 16:9.
 extern const bool kTitleWidens;
+// Whether the title shrinks its HUD by the hud_scale setting (its camera.cpp; GRAW 1 only).
+extern const bool kTitleScalesHud;
 
 }  // namespace grawbox
 

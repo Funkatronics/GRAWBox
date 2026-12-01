@@ -71,6 +71,9 @@ REXCVAR_DEFINE_STRING(graw_native_hud_layout, "", "GRAW native",
                       "With a wider --graw_native_aspect: edges spreads the HUD over the wide "
                       "picture, its elements at their own shape (anything else leaves it to the "
                       "game hook: centered or stretched)");
+REXCVAR_DEFINE_INT32(graw_native_hud_scale, 100, "GRAW native",
+                     "The HUD size in percent the title shrinks its GUI map to (GRAW 1's hud_scale): "
+                     "the edges layout moves the HUD only while the map is at that size");
 REXCVAR_DEFINE_STRING(graw_native_hud_trace, "", "GRAW native",
                       "Debug, with --graw_native_hud_layout=edges: writes each frame's HUD quads to "
                       "this file, as the game placed them and as moved (cargo xtask check-hud)");

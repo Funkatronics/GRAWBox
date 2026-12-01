@@ -97,6 +97,7 @@ REXCVAR_DECLARE(int32_t, graw_native_anisotropy);  // native_cvars.cpp, both bac
 REXCVAR_DECLARE(double, graw_native_mip_bias);
 REXCVAR_DECLARE(double, graw_native_aspect);  // native_cvars.cpp
 REXCVAR_DECLARE(std::string, graw_native_hud_layout);
+REXCVAR_DECLARE(int32_t, graw_native_hud_scale);
 REXCVAR_DECLARE(std::string, graw_native_hud_trace);
 REXCVAR_DECLARE(std::string, graw_native_capture_dir);
 namespace rex::graphics {
@@ -384,10 +385,18 @@ class HudEdges {
     if (!per || s.count % per || (s.regs[XE_GPU_REG_RB_SURFACE_INFO] & 0x3FFF) != 1280) return {};
     const uint32_t* c = &s.regs[XE_GPU_REG_SHADER_CONSTANT_000_X];
     auto f = [&](uint32_t i) { return std::bit_cast<float>(c[i]); };
-    if (std::fabs(f(0) * 640.0f - k) > 1e-3f || std::fabs(f(3) + k) > 1e-3f || f(1) != 0 ||
-        f(2) != 0 || f(4) != 0 || std::fabs(f(5) * 360.0f + 1.0f) > 1e-3f || f(6) != 0 ||
-        std::fabs(f(7) - 1.0f) > 1e-3f)
+    // The map narrowed by k about the middle, and shrunk by the HUD size s (GRAW 1's hud_scale; 1
+    // otherwise) about the middle both ways. Moves are in the map's pixels, so the HUD reaches the
+    // edges with k * s in place of k. A map at another size is a menu's (the title keeps menus
+    // full size): moved now, the HUD's unchanging vertices would keep a move for the wrong size.
+    static const float expected =
+        float(std::clamp<int32_t>(REXCVAR_GET(graw_native_hud_scale), 50, 100)) / 100.0f;
+    const float hs = -f(5) * 360.0f;
+    if (std::fabs(hs - expected) > 1e-3f || std::fabs(f(0) * 640.0f - k * hs) > 1e-3f ||
+        std::fabs(f(3) + k * hs) > 1e-3f || f(1) != 0 || f(2) != 0 || f(4) != 0 || f(6) != 0 ||
+        std::fabs(f(7) - hs) > 1e-3f)
       return {};
+    const float ks = k * hs;
     const auto& regs = *reinterpret_cast<const rex::graphics::RegisterFile*>(s.regs);
     // The position: the first attribute, at the start of each vertex, as signed 16-bit integers
     // (two to a big-endian dword, the first component in the low half) or 32-bit floats; the
@@ -505,7 +514,7 @@ class HudEdges {
     }
     for (size_t i = 0; i < path.size() && !whole; ++i) {
       const Box nb = NodeOf(path[i]).box;
-      if (Place(nb, k, &shift)) {
+      if (Place(nb, ks, &shift)) {
         group = nb;
         whole = true;
         // Within a bigger piece (an icon on a panel drawn from another node): as that one.
@@ -546,19 +555,19 @@ class HudEdges {
           g = on->box;  // on a piece placed whole (GRAW 2 draws its text and parts apart)
           qs = on->shift;
         } else if (line) {
-          qs = Shift(g, k);  // a line of text, as one
+          qs = Shift(g, ks);  // a line of text, as one
         } else {
-          across = bx.y1 - bx.y0 >= 300 || !Place(bx, k, &qs);
+          across = bx.y1 - bx.y0 >= 300 || !Place(bx, ks, &qs);
         }
       }
       for (uint32_t i = q * per; i < q * per + per; ++i) {
         const float x = get(i, cx);
-        put(i, cx, across ? Wide(x, k) : x + qs);
+        put(i, cx, across ? Wide(x, ks) : x + qs);
       }
       if (trace_)
         std::fprintf(trace_, "q %llu %u %d %d %d %d %.1f %d %d %d %d %d\n",
                      (unsigned long long)frame_index_, q, bx.x0, bx.x1, bx.y0, bx.y1,
-                     across ? Wide(float(bx.x0), k) - bx.x0 : qs, across ? 1 : 0, g.x0, g.x1,
+                     across ? Wide(float(bx.x0), ks) - bx.x0 : qs, across ? 1 : 0, g.x0, g.x1,
                      g.y0, g.y1);
     }
     if (moved_.size() > 4096) moved_.clear();

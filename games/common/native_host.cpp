@@ -16,6 +16,7 @@
 #include <windows.h>
 #include <d3d12.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cstdlib>
@@ -51,6 +52,11 @@ double AspectRatio() {
 bool HudCentered() {
   static const bool centered = Settings().hud_layout.Get() != "stretched";
   return centered;
+}
+
+double HudScale() {
+  static const double scale = std::clamp(Settings().hud_scale.Get(), 50, 100) / 100.0;
+  return scale;
 }
 
 namespace {
@@ -189,6 +195,10 @@ const char* Option(const char* name) {
   if (n == "d3d12_present_vsync") return Settings().vsync.Get() ? "true" : "false";
   if (n == "native_pipeline_wait") return Settings().shader_wait.Get() ? "true" : "false";
   if (n == "native_hud_layout") return (values[n] = Settings().hud_layout.Get()).c_str();
+  if (n == "native_hud_scale")
+    return (values[n] = std::to_string(
+                kTitleScalesHud ? std::clamp(Settings().hud_scale.Get(), 50, 100) : 100))
+        .c_str();
   if (n == "native_prepare_shaders") return Settings().prepare_shaders.Get() ? "true" : "false";
   // The games' compiled shaders, in the player's game folder (the file name's case differs
   // between the games).
@@ -350,7 +360,13 @@ bool Start() {
   return g_start(&host, &kTitle);
 }
 
+namespace {
+std::atomic<uint64_t> g_frames{0};      // swaps so far (AtSwap)
+std::atomic<uint64_t> g_menu_frame{0};  // the swap count when a menu last drew, plus one
+}  // namespace
+
 void AtSwap(PPCContext& ctx, uint8_t* base) {
+  g_frames.fetch_add(1, std::memory_order_relaxed);
   // XAM is asked on the guest's thread, the renderer reads the answer on its own.
   PPCContext copy = ctx;
   __imp__XamIsUIActive(copy, base);
@@ -382,7 +398,14 @@ void GuiNode(uint32_t node, bool enter) {
 }
 
 void GuiMenu() {
+  g_menu_frame.store(g_frames.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
   if (g_gui_menu) g_gui_menu();
+}
+
+bool InMenu() {
+  // This frame or the last: the GUI map is set before a frame's menu draws.
+  const uint64_t at = g_menu_frame.load(std::memory_order_relaxed);
+  return at && g_frames.load(std::memory_order_relaxed) + 1 - at <= 1;
 }
 
 void Call(uint32_t function, PPCContext& ctx, uint8_t* base,

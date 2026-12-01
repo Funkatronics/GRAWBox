@@ -270,6 +270,9 @@ impl App {
                 row(ui, "HUD on wide screens", "Edges puts each HUD element at the nearest screen edge at its own shape, menus staying 16:9. Centered keeps everything 16:9 in the middle; stretched spreads it all across.", |ui| {
                     choice(ui, &mut s.hud_layout, &[("edges", "Edges"), ("centered", "Centered 16:9"), ("stretched", "Stretched")]);
                 });
+                row(ui, "HUD size", "GRAW 1 only, for now: a smaller HUD, toward the middle, or at the edges on wide screens with HUD at the edges. Menus keep their size; markers on the world stay where they are.", |ui| {
+                    ui.add(egui::Slider::new(&mut s.hud_scale, 50..=100).step_by(5.0).suffix(" %"));
+                });
             });
         });
         let native = s.renderer == "native";
