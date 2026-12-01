@@ -10,3 +10,5 @@ Apply with `git apply` in the SDK root.
 
 Build notes: Vulkan-Headers `vulkan-sdk-1.4.363.0` and VulkanMemoryAllocator `v3.5.0` are enough in place of the
 Vulkan SDK. Set `Vulkan_INCLUDE_DIR`, `REXGLUE_VMA_INCLUDE_DIR`, and `Vulkan_LIBRARY` to any existing Vulkan loader.
+glslang needs Python at configure time; without one on PATH, pass `-DPYTHON_EXECUTABLE=` set to the output of
+`uv python find 3.13`.

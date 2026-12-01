@@ -6,6 +6,9 @@
 //   <time> <button>[+<button>...] [hold <seconds>]
 //   <time> stick <lx> <ly> <rx> <ry> hold <seconds>     -1 to 1
 //   <time> trigger <lt> <rt> hold <seconds>             0 to 1
+//
+// GRAWBOX_PAD_LIVE names a file that is read while the game runs: lines appended to it use the
+// same form, with times counted from when the line is read (0 = now). tools/live.ps1 writes it.
 
 #include <algorithm>
 #include <array>
@@ -14,6 +17,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -116,6 +120,9 @@ class Driver final : public IInputDriver {
         events_.push_back(event);
       }
     }
+    if (const char* live = std::getenv("GRAWBOX_PAD_LIVE")) {
+      live_path_ = live;
+    }
     return Ok();
   }
 
@@ -134,6 +141,8 @@ class Driver final : public IInputDriver {
   Result<PadState> GetDeviceState(PadDeviceID) override {
     const double now =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - start_).count();
+    std::lock_guard lock(mutex_);
+    ReadLive(now);
     PadState merged;
     for (const Event& event : events_) {
       if (now < event.begin || now >= event.end) {
@@ -159,8 +168,49 @@ class Driver final : public IInputDriver {
   Result<void> SetDeviceVibration(PadDeviceID, const PadVibration&) override { return Ok(); }
 
  private:
+  // Takes the complete lines appended to the live file since the last read, at most every 50 ms.
+  void ReadLive(double now) {
+    if (live_path_.empty() || now - live_checked_ < 0.05) {
+      return;
+    }
+    live_checked_ = now;
+    std::ifstream file(live_path_, std::ios::binary);
+    if (!file) {
+      return;
+    }
+    file.seekg(0, std::ios::end);
+    const std::streamoff size = file.tellg();
+    if (size < live_offset_) {
+      live_offset_ = 0;  // the file was started over
+    }
+    if (size == live_offset_) {
+      return;
+    }
+    file.seekg(live_offset_);
+    std::string text(static_cast<size_t>(size - live_offset_), '\0');
+    file.read(text.data(), static_cast<std::streamsize>(text.size()));
+    const size_t complete = text.rfind('\n');
+    if (complete == std::string::npos) {
+      return;
+    }
+    live_offset_ += static_cast<std::streamoff>(complete + 1);
+    std::erase_if(events_, [now](const Event& event) { return event.end <= now; });
+    std::istringstream lines(text.substr(0, complete));
+    for (std::string line; std::getline(lines, line);) {
+      if (Event event; ParseLine(line, event)) {
+        event.begin += now;
+        event.end += now;
+        events_.push_back(event);
+      }
+    }
+  }
+
   std::chrono::steady_clock::time_point start_;
+  std::mutex mutex_;
   std::vector<Event> events_;
+  std::string live_path_;
+  std::streamoff live_offset_ = 0;
+  double live_checked_ = -1;
 };
 
 std::unique_ptr<IDriver> CreateDriver() {

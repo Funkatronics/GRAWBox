@@ -8,7 +8,7 @@ to switch while playing.
 
 - `native/` is graw360-recomp's renderer (MIT), with the 1x to 3x drawing merged from fear360-recomp's copy of it
   (MIT). No project's GPL folders are used. D3D12 only for now; the Vulkan backend is not brought over yet.
-- It is `grawbox_native.dll`, built with the shader translator of ReXGlue `bd833a2` (`native/fetch.ps1`), so that SDK
+- It is `grawbox_native.dll`, built with the shader translator of ReXGlue `bd833a2` (`cargo xtask fetch-native`), so that SDK
   and 0.11 never share symbols. The C interface is `native/include/grawbox_native.h`; the host side is
   `games/common/`; each game has `src/native_hooks.cpp` with its addresses and device layout.
 - The game's own function always runs first. While native draws, the emulated GPU still runs packets (fences,
@@ -32,7 +32,7 @@ to switch while playing.
 
 ## Guest Direct3D functions
 
-`tools/match_functions.py` against graw360's addresses in the unpatched GRAW 1. GRAW 1 entries match
+`cargo xtask match-functions` against graw360's addresses in the unpatched GRAW 1. GRAW 1 entries match
 exactly, or by instruction shape (marked s); the s entries differ only in addresses of data, so GRAW 1's device layout
 is the unpatched one. GRAW 2 entries are the closest match (x: exactly or by shape), read in its code and in use.
 

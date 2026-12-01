@@ -2,7 +2,7 @@
 #   tools/build.ps1 -Game graw1|graw2 [-Config Release|RelWithDebInfo|Debug] [-Sdk <folder>]
 #                   [-SdkSource <rexglue-sdk clone>]   also builds the native renderer
 # Needs Visual Studio C++ tools, the portable tools in .tools/, and the disc and title update
-# extracted with tools/x360_extract.py to private/<game>/disc and private/<game>/update.
+# extracted with `cargo xtask extract` to private/<game>/disc and private/<game>/update.
 # The default SDK is .tools/rexglue-grawbox: v0.11.0 with patches/ applied, Release only.
 [CmdletBinding()]
 param(
@@ -33,7 +33,9 @@ foreach ($file in $files) {
 
 $llvm = Join-Path $tools 'llvm-22.1.8\bin'
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-$vs = & $vswhere -latest -property installationPath
+# Build Tools count too; -requires skips installs without the C++ tools.
+$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vs) { throw 'no Visual Studio or Build Tools install with the C++ tools found' }
 $ErrorActionPreference = 'Continue'
 & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
 $env:PATH = "$llvm;$tools\cmake\bin;$tools\ninja;$Sdk\bin;$env:PATH"
@@ -49,7 +51,7 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 cmake --build $build --config $Config
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-# The native renderer, beside the program. Without its sources (native/fetch.ps1) the program still
+# The native renderer, beside the program. Without its sources (cargo xtask fetch-native) the program still
 # runs, on the emulated renderer.
 if ($SdkSource -and (Test-Path (Join-Path $tools 'rexglue-bd833a2'))) {
     $native = Join-Path $root 'native'
