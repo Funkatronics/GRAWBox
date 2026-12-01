@@ -17,7 +17,7 @@
 - **2026-11-24, first milestone:** boot the GRAW 1 campaign on SDK 0.11 with the emulated GPU, then
   estimate porting graw360's native renderer; fall back to the older SDK build if too costly.
 - **2026-11-24, repository:** public, named GRAWBox, all of `docs/` published. Short one-line commit messages. Local
-  commits at milestones; pushes need the owner's approval. `tools/check_commit.py` runs on each commit.
+  commits at milestones; pushes need the owner's approval. `cargo xtask check-commit` runs on each commit.
 - **2026-11-24, launcher language:** the owner prefers Rust. To be settled when the Windows launcher starts.
 - **2026-11-24, issues:** bugs go in GitHub issues. Screenshots showing only the game, with no desktop, are allowed
   there. No images in the repository itself.
@@ -38,6 +38,8 @@
   Crate licenses checked; all permissive (self_cell taken under Apache-2.0). Windows only for now.
 - **2026-11-25, releases:** releases ship the built programs, as other recompiled ports do, with the launcher. Game files,
   assets, title updates and keys never ship; translated source is never committed. Owner's rule from the start.
+- **2026-11-30, tooling:** project tools live in `cargo xtask` (Rust, already needed for the launcher), with no Python or
+  PowerShell (issue #67). The launcher, the disc and title update reader (`x360/`) and `xtask/` share one workspace.
 
 ## Releases are built locally
 

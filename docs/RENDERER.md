@@ -32,7 +32,7 @@ to switch while playing.
 
 ## Guest Direct3D functions
 
-`tools/match_functions.py` against graw360's addresses in the unpatched GRAW 1. GRAW 1 entries match
+`cargo xtask match-functions` against graw360's addresses in the unpatched GRAW 1. GRAW 1 entries match
 exactly, or by instruction shape (marked s); the s entries differ only in addresses of data, so GRAW 1's device layout
 is the unpatched one. GRAW 2 entries are the closest match (x: exactly or by shape), read in its code and in use.
 

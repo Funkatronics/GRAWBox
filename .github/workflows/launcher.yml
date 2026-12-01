@@ -1,13 +1,13 @@
-﻿# Builds and tests the launcher. Releases are made with tools/release.ps1 (docs/RELEASING.md): they need the
+# Builds and tests the launcher. Releases are made with tools/release.ps1 (docs/RELEASING.md): they need the
 # game programs, which CI cannot build.
 name: launcher
 
 on:
   push:
     branches: ["**"]
-    paths: ["launcher/**", "input/keys.h", ".github/workflows/launcher.yml"]
+    paths: ["launcher/**", "x360/**", "xtask/**", "Cargo.*", "input/keys.h", ".github/workflows/launcher.yml"]
   pull_request:
-    paths: ["launcher/**", "input/keys.h", ".github/workflows/launcher.yml"]
+    paths: ["launcher/**", "x360/**", "xtask/**", "Cargo.*", "input/keys.h", ".github/workflows/launcher.yml"]
 
 permissions:
   contents: read
@@ -23,14 +23,13 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
-            launcher/target
-          key: launcher-${{ hashFiles('launcher/Cargo.lock') }}
+            target
+          key: launcher-${{ hashFiles('Cargo.lock') }}
       - name: Font
         shell: pwsh
         run: ./launcher/fetch_fonts.ps1
       - name: Test
-        working-directory: launcher
-        run: cargo test --release --locked
+        run: cargo test --release --locked --workspace
       - name: Build
         working-directory: launcher
         run: cargo build --release --locked
@@ -39,7 +38,7 @@ jobs:
         run: |
           $name = 'dev'
           New-Item -ItemType Directory dist/GRAWBox | Out-Null
-          Copy-Item launcher/target/release/GRAWBox.exe, LICENSE, README.md dist/GRAWBox/
+          Copy-Item target/release/GRAWBox.exe, LICENSE, README.md dist/GRAWBox/
           Copy-Item launcher/fonts/OFL.txt dist/GRAWBox/OFL-Rajdhani.txt
           Compress-Archive dist/GRAWBox "dist/GRAWBox-$name-windows-x64.zip"
       - uses: actions/upload-artifact@v5

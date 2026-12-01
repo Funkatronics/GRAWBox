@@ -1,0 +1,10 @@
+# The launcher, the disc and title update reader it shares with the tools, and the tools themselves
+# (`cargo xtask`, see xtask/src/main.rs).
+[workspace]
+members = ["launcher", "x360", "xtask"]
+resolver = "2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

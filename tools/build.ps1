@@ -2,7 +2,7 @@
 #   tools/build.ps1 -Game graw1|graw2 [-Config Release|RelWithDebInfo|Debug] [-Sdk <folder>]
 #                   [-SdkSource <rexglue-sdk clone>]   also builds the native renderer
 # Needs Visual Studio C++ tools, the portable tools in .tools/, and the disc and title update
-# extracted with tools/x360_extract.py to private/<game>/disc and private/<game>/update.
+# extracted with `cargo xtask extract` (or the launcher) to private/<game>/disc and private/<game>/update.
 # The default SDK is .tools/rexglue-grawbox: v0.11.0 with patches/ applied, Release only.
 [CmdletBinding()]
 param(

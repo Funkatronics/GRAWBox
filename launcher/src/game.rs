@@ -1,6 +1,6 @@
 //! The two games: what their files are, whether they are in place, and starting them.
 
-use crate::extract::{sha1_of, Source};
+use x360::{sha1_of, Source};
 use crate::settings::Settings;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
