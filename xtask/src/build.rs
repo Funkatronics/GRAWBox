@@ -36,6 +36,10 @@ pub struct Options {
     pub sdk_source: Option<PathBuf>,
 }
 
+fn absolute(path: &str) -> Result<PathBuf, String> {
+    std::path::absolute(path).map_err(|e| format!("{path}: {e}"))
+}
+
 fn parse(arguments: &[String]) -> Result<Options, String> {
     let mut game = None;
     let mut config = "Release".to_string();
@@ -46,8 +50,9 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
         let mut value = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
             "--config" => config = value()?,
-            "--sdk" => sdk = Some(PathBuf::from(value()?)),
-            "--sdk-source" => sdk_source = Some(PathBuf::from(value()?)),
+            // Absolute, as they end up in CMake's cache and would be read against its build folder.
+            "--sdk" => sdk = Some(absolute(&value()?)?),
+            "--sdk-source" => sdk_source = Some(absolute(&value()?)?),
             _ if game.is_none() && !a.starts_with('-') => game = Some(a.clone()),
             _ => return Err(format!("unknown argument {a}")),
         }
@@ -212,7 +217,7 @@ mod tests {
         let o = parse(&args(&["graw2", "--config", "Debug", "--sdk-source", "x"])).unwrap();
         assert_eq!(o.game, "graw2");
         assert_eq!(o.config, "Debug");
-        assert_eq!(o.sdk_source, Some(PathBuf::from("x")));
+        assert_eq!(o.sdk_source, Some(std::env::current_dir().unwrap().join("x")));
         assert_eq!(parse(&args(&["graw1"])).unwrap().config, "Release");
         assert!(parse(&args(&["graw3"])).is_err());
         assert!(parse(&args(&["graw1", "--config", "Fast"])).is_err());

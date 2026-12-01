@@ -20,6 +20,7 @@ $root = Split-Path $PSScriptRoot -Parent
 if (-not $Out) { $Out = Join-Path $root 'private\test-package' }
 # A full path: .NET file calls (the stamps, package_test's scripts) do not follow PowerShell's location.
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
+$SdkSource = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($SdkSource)
 # cargo xtask build builds the renderer only with its SDK checkout; without it a package would carry an older one.
 if (-not (Test-Path (Join-Path $root '.tools\rexglue-bd833a2'))) {
     throw '.tools\rexglue-bd833a2 is missing (cargo xtask fetch-native): the renderer would not be built'
@@ -50,7 +51,8 @@ foreach ($game in 'graw1', 'graw2') {
 }
 $recipes = @{ graw1 = $Recipes1; graw2 = $Recipes2 }
 foreach ($game in 'graw1', 'graw2') {
-    cargo xtask build $game --sdk-source $SdkSource
+    Push-Location $root
+    try { cargo xtask build $game --sdk-source $SdkSource } finally { Pop-Location }
     if ($LASTEXITCODE) { throw "$game build failed" }
     $folder = Join-Path $Out "$($game.ToUpper())-NATIVE-ADDON"
     New-Item -ItemType Directory -Force $folder | Out-Null
