@@ -304,6 +304,9 @@ bool OverlayIs16x9(const DrawState& s, float& k) {
 thread_local std::vector<uint32_t> t_gui_nodes;
 // A menu drawn this frame so far (grawbox_native_gui_menu).
 thread_local bool t_gui_menu = false;
+// The GUI screen being drawn (grawbox_native_gui_screen): 1 the HUD's, 0 another, -1 none or not
+// reported.
+thread_local int t_gui_screen = -1;
 
 static uint32_t LoadBE32(const uint8_t* p) {
   uint32_t v;
@@ -361,7 +364,8 @@ class HudEdges {
     static const bool on = REXCVAR_GET(graw_native_hud_layout) == "edges";
     // Menus keep the game's centred layout: in a frame that draws one so far, and the frame after
     // one (its parts drawn before its first button).
-    if (!on || k == 1.0f || s.indexed || t_gui_menu || menu_last_frame_) return {};
+    // Screens other than the HUD's (GRAW 1's squad screen at a truck) also keep it.
+    if (!on || k == 1.0f || s.indexed || t_gui_menu || menu_last_frame_ || t_gui_screen == 0) return {};
     // Vertices per element: a quad list's quads, a triangle list's pairs of triangles, a
     // rectangle list's rectangles; a strip is one element.
     uint32_t per = 0;
@@ -3906,6 +3910,8 @@ void DrawRenderer::EndFrame(uint64_t completed_fence) {
 }  // namespace graw::native
 
 GRAWBOX_NATIVE_API void grawbox_native_gui_menu() { graw::native::t_gui_menu = true; }
+
+GRAWBOX_NATIVE_API void grawbox_native_gui_screen(int hud) { graw::native::t_gui_screen = hud; }
 
 GRAWBOX_NATIVE_API void grawbox_native_gui_node(uint32_t node, bool enter) {
   // Nodes past 64 deep are left off the path; `deeper` counts them so leaving one pops nothing.

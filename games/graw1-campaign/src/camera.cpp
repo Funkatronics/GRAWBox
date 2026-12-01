@@ -78,6 +78,19 @@ REX_HOOK_RAW(sub_8234F9C8) {
   grawbox::GuiNode(node, false);
 }
 
+// sub_82343860(screen) draws a GUI screen's root nodes. A level's screens are told apart by the id
+// at screen + 0x14, the same every run: the HUD's three draw through play; the fourth draws
+// nothing then. The renderer's HUD layout leaves any screen but the HUD's as the game placed it
+// (the squad screen at a personnel truck would otherwise be spread to the edges).
+REX_EXTERN(__imp__sub_82343860);
+REX_HOOK_RAW(sub_82343860) {
+  const uint32_t id = Load32(base, ctx.r3.u32 + 0x14);
+  const bool hud = id == 0xB1676224 || id == 0x0D9413A9 || id == 0x5288795F;
+  grawbox::GuiScreen(hud ? 1 : 0);
+  __imp__sub_82343860(ctx, base);
+  grawbox::GuiScreen(-1);
+}
+
 REX_EXTERN(__imp__sub_824C87D0);
 REX_HOOK_RAW(sub_824C87D0) {
   // SetVertexShaderConstantF(device, start, data, count) from sub_8216EAA0: the GUI's map.

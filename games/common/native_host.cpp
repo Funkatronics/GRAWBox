@@ -70,6 +70,7 @@ decltype(&grawbox_native_request_screenshot) g_request_screenshot = nullptr;  //
 decltype(&grawbox_native_drawing) g_native_drawing = nullptr;  // whether native presents now
 decltype(&grawbox_native_gui_node) g_gui_node = nullptr;          // optional
 decltype(&grawbox_native_gui_menu) g_gui_menu = nullptr;          // optional
+decltype(&grawbox_native_gui_screen) g_gui_screen = nullptr;      // optional
 
 // The screenshot request, while the native renderer presents (after F9 the emulated one does, and
 // nothing would take it).
@@ -321,6 +322,7 @@ bool Start() {
       GetProcAddress(native, "grawbox_native_drawing"));
   g_gui_node = reinterpret_cast<decltype(g_gui_node)>(GetProcAddress(native, "grawbox_native_gui_node"));
   g_gui_menu = reinterpret_cast<decltype(g_gui_menu)>(GetProcAddress(native, "grawbox_native_gui_menu"));
+  g_gui_screen = reinterpret_cast<decltype(g_gui_screen)>(GetProcAddress(native, "grawbox_native_gui_screen"));
   rex::kernel::ThreadState* thread = rex::kernel::ThreadState::Get();
   if (!thread || !thread->GetAddressSpace()) return false;
   g_memory = thread->GetAddressSpace();
@@ -383,6 +385,10 @@ void GuiNode(uint32_t node, bool enter) {
 
 void GuiMenu() {
   if (g_gui_menu) g_gui_menu();
+}
+
+void GuiScreen(int hud) {
+  if (g_gui_screen) g_gui_screen(hud);
 }
 
 void Call(uint32_t function, PPCContext& ctx, uint8_t* base,
