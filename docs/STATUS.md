@@ -15,7 +15,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 - Both games run at a steady 60 fps at 1280x720 in their first gameplay saves, the GPU about half busy. A remote
   session can hold presents to about 30 fps: measure frame rates on a local display.
 - Test runs: `cargo xtask live` (start, press, shot, wait, stop) drives a game step by step, a press at a time,
-  with a capture to decide the next; the autopilot driver reads presses from a file while the game runs. The timed
+  with a capture to decide the next; peek, poke, scan and states read and write the game's memory (#87); the autopilot driver reads presses from a file while the game runs. The timed
   pad scripts are not used any more. Runs are at 1280x720 unless the work needs more, with `grawbox-recipes.bin` beside the program
   (otherwise every shader compiles when first drawn) and a cache folder.
 - Renderer options come from `GRAWBOX_<NAME>` in the environment (`GRAWBOX_NATIVE_HUD_TRACE`,

@@ -581,17 +581,42 @@ impl Filter {
 /// What a file of scan hits starts with, so another file is not read as one.
 const HITS_MAGIC: &[u8; 8] = b"GRAWHIT1";
 
-/// A scan's hits as (guest address, value) pairs, 8 bytes each, after HITS_MAGIC.
-fn read_hits(path: &str) -> Result<Vec<(u32, f32)>, String> {
-    let bytes = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    let bytes = bytes.strip_prefix(HITS_MAGIC).ok_or(format!("{path} is not a file of scan hits"))?;
-    let (records, rest) = bytes.as_chunks::<8>();
-    if !rest.is_empty() {
-        return Err(format!("{path} is cut short (its last hit is incomplete)"));
+/// A scan's hits as (guest address, value) pairs, 8 bytes each, after HITS_MAGIC, read one at a
+/// time (a wide scan's file holds hundreds of millions).
+struct HitReader {
+    file: std::io::BufReader<fs::File>,
+    path: String,
+}
+
+impl HitReader {
+    fn open(path: &str) -> Result<HitReader, String> {
+        let file = fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+        let mut file = std::io::BufReader::with_capacity(1 << 20, file);
+        let mut magic = [0u8; 8];
+        if file.read_exact(&mut magic).is_err() || &magic != HITS_MAGIC {
+            return Err(format!("{path} is not a file of scan hits"));
+        }
+        Ok(HitReader { file, path: path.into() })
     }
-    Ok(records.iter().map(|c| {
-        (u32::from_le_bytes([c[0], c[1], c[2], c[3]]), f32::from_le_bytes([c[4], c[5], c[6], c[7]]))
-    }).collect())
+
+    /// The next hit, None at the end; an error for a last hit cut short.
+    fn next(&mut self) -> Result<Option<(u32, f32)>, String> {
+        let mut record = [0u8; 8];
+        let mut got = 0;
+        while got < 8 {
+            match self.file.read(&mut record[got..]) {
+                Ok(0) => break,
+                Ok(n) => got += n,
+                Err(e) => return Err(format!("{}: {e}", self.path)),
+            }
+        }
+        match got {
+            0 => Ok(None),
+            8 => Ok(Some((u32::from_le_bytes([record[0], record[1], record[2], record[3]]),
+                          f32::from_le_bytes([record[4], record[5], record[6], record[7]])))),
+            _ => Err(format!("{} is cut short (its last hit is incomplete)", self.path)),
+        }
+    }
 }
 
 /// Big-endian floats in all guest memory (--float or --range needed), or at the hits of an earlier
@@ -600,7 +625,9 @@ fn scan(o: &Options) -> Result<String, String> {
     if let Some(range) = &o.word {
         return find_words(o, range);
     }
-    if o.float.is_some_and(|v| !v.is_finite()) || o.tolerance.is_some_and(|t| !t.is_finite() || t < 0.0) {
+    // Checked as the f32 the scan compares with: 1e39 is finite as f64 but not as f32.
+    let finite = |v: f64| (v as f32).is_finite();
+    if o.float.is_some_and(|v| !finite(v)) || o.tolerance.is_some_and(|t| !finite(t) || t < 0.0) {
         return Err("--float and --tolerance take finite numbers (--tolerance not below 0)".into());
     }
     let process = game_memory(&o.run_dir, false)?;
@@ -637,15 +664,38 @@ fn scan(o: &Options) -> Result<String, String> {
         return Err("a scan of all memory needs --float or --range".into());
     }
     // Read before the file is made, as --within and --out may name the same file.
-    let earlier = o.within.as_deref().map(read_hits).transpose()?;
+    let earlier = o.within.as_deref().map(HitReader::open).transpose()?;
     let save = o.out.clone().unwrap_or_else(|| o.run_dir.join("scan.bin").display().to_string());
     let mut hits = Hits::create(&save)?;
-    if let Some(earlier) = earlier {
-        for (address, before) in earlier {
-            let mut bytes = [0u8; 4];
-            if process.read(base + address as u64, &mut bytes) {
+    if let Some(mut earlier) = earlier {
+        // Hits come in address order: each page of memory is read once, not once per hit.
+        const PAGE: u32 = 0x1000;
+        let mut page = [0u8; PAGE as usize + 4];
+        let mut page_at: Option<u32> = None;
+        let mut page_ok = false;
+        while let Some((address, before)) = earlier.next()? {
+            let start = address & !(PAGE - 1);
+            if page_at != Some(start) {
+                page_at = Some(start);
+                page_ok = process.read(base + start as u64, &mut page[..PAGE as usize]);
+            }
+            let i = (address - start) as usize;
+            let word = if page_ok && i + 4 <= PAGE as usize {
+                Some([page[i], page[i + 1], page[i + 2], page[i + 3]])
+            } else {
+                let mut bytes = [0u8; 4];
+                process.read(base + address as u64, &mut bytes).then_some(bytes)
+            };
+            if let Some(bytes) = word {
                 let now = f32::from_be_bytes(bytes);
-                if filter.keeps(now, Some(before)) && next_ok(address) {
+                let next_here = || match next {
+                    None => true,
+                    Some((lo, hi)) if page_ok && i + 8 <= PAGE as usize => {
+                        (lo..=hi).contains(&f32::from_be_bytes([page[i + 4], page[i + 5], page[i + 6], page[i + 7]]))
+                    }
+                    Some(_) => next_ok(address),
+                };
+                if filter.keeps(now, Some(before)) && next_here() {
                     hits.add(address, now);
                 }
             }
@@ -681,10 +731,13 @@ struct Hits {
 }
 
 impl Hits {
+    /// Writes to `path`.part, renamed to `path` when done: an earlier file there (the --within one,
+    /// even) stays whole if the scan fails or is stopped.
     fn create(path: &str) -> Result<Hits, String> {
-        let file = fs::File::create(path).map_err(|e| format!("{path}: {e}"))?;
+        let part = format!("{path}.part");
+        let file = fs::File::create(&part).map_err(|e| format!("{part}: {e}"))?;
         let mut file = std::io::BufWriter::new(file);
-        file.write_all(HITS_MAGIC).map_err(|e| format!("{path}: {e}"))?;
+        file.write_all(HITS_MAGIC).map_err(|e| format!("{part}: {e}"))?;
         Ok(Hits { file, path: path.into(), count: 0, shown: String::new(), error: None })
     }
 
@@ -698,22 +751,24 @@ impl Hits {
         record[4..].copy_from_slice(&value.to_le_bytes());
         if self.error.is_none() {
             if let Err(e) = self.file.write_all(&record) {
-                self.error = Some(format!("{}: {e}", self.path));
+                self.error = Some(format!("{}.part: {e}", self.path));
             }
         }
     }
 
     fn finish(mut self) -> Result<(u64, String), String> {
+        let part = format!("{}.part", self.path);
         let result = match self.error.take() {
             Some(e) => Err(e),
-            None => self.file.flush().map_err(|e| format!("{}: {e}", self.path)),
+            None => self.file.flush().map_err(|e| format!("{part}: {e}")),
         };
+        drop(self.file);
         if let Err(e) = result {
             // A file with only some of the hits must not pass for a whole one in the next scan.
-            drop(self.file);
-            let _ = fs::remove_file(&self.path);
+            let _ = fs::remove_file(&part);
             return Err(e);
         }
+        fs::rename(&part, &self.path).map_err(|e| format!("{}: {e}", self.path))?;
         Ok((self.count, self.shown))
     }
 }
@@ -754,10 +809,16 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
         }
     });
     if let Some(mut file) = out {
-        if let Some(e) = error {
+        let result = match error {
+            Some(e) => Err(e),
+            None => file.flush().map_err(|e| e.to_string()),
+        };
+        if let Err(e) = result {
+            // A list cut short must not pass for a whole one.
+            drop(file);
+            let _ = fs::remove_file(o.out.as_deref().unwrap_or_default());
             return Err(format!("--out: {e}"));
         }
-        file.flush().map_err(|e| format!("--out: {e}"))?;
     }
     Ok(format!("{count} words\n{}", shown.join("\n")))
 }
