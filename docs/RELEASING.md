@@ -35,7 +35,7 @@ Asset names keep this pattern so update tools (Obtainium) can match them: `GRAWB
 
 ## Build, check, publish
 
-```powershell
+```
 # Build and zip only: private/release/vX.Y.Z/
 cargo xtask release X.Y.Z --sdk-source <rexglue-sdk clone>
 # Smoke test the zip: unzip into a new folder, run GRAWBox.exe, set up both games, start each.

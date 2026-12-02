@@ -8,7 +8,7 @@
 //   <time> trigger <lt> <rt> hold <seconds>             0 to 1
 //
 // GRAWBOX_PAD_LIVE names a file that is read while the game runs: lines appended to it use the
-// same form, with times counted from when the line is read (0 = now). tools/live.ps1 writes it.
+// same form, with times counted from when the line is read (0 = now). cargo xtask live writes it.
 
 #include <algorithm>
 #include <array>
