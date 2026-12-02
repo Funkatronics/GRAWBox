@@ -22,7 +22,7 @@ Run a game build step by step: start it, look at a capture, send a press, repeat
     cargo xtask live shot --run-dir <folder> [--name <file name>]    prints the capture's path
     cargo xtask live wait --run-dir <folder> [--pattern <regex>] [--min-draws <n>] [--state <regex>] [--timeout 120]
                           --state: a state that ran before counts, said as (already): a block stays
-                          converted until its script is loaded again
+                          converted until its script is loaded again; exit code 3 then. Also --scripts
     cargo xtask live peek --run-dir <folder> --address <guest address> [--length 16] [--out <file>]
                           (--length up to 0x10000, or 0x10000000 with --out)
     cargo xtask live poke --run-dir <folder> --address <guest address> --bytes <hex>
@@ -30,7 +30,8 @@ Run a game build step by step: start it, look at a capture, send a press, repeat
                           [--next min:max] [--within <earlier scan> [--compare less|greater|same|changed]]
                           [--out <file>]   --next: the float after each hit must be in that range
     cargo xtask live scan --run-dir <folder> --word min:max [--out <file>]   words in that range
-    cargo xtask live states --run-dir <folder> [--pattern <regex>]   script states, entered or not
+    cargo xtask live states --run-dir <folder> [--pattern <regex>] [--scripts min:max]
+                          script states, entered or not (--scripts: where to look, 0x40000000:0x50000000)
     cargo xtask live stop --run-dir <folder>
 
 start: put grawbox-recipes.bin beside the program first, or every shader compiles when first drawn.
@@ -73,6 +74,7 @@ struct Options {
     word: Option<String>,
     next: Option<String>,
     state: Option<String>,
+    scripts: Option<String>,
 }
 
 /// The options each action takes besides --run-dir; any other is refused, not ignored.
@@ -81,11 +83,11 @@ fn allowed(action: &str) -> &'static [&'static str] {
         "start" => &["--exe", "--game-root", "--entry", "--user-root", "--cache-root", "--resolution", "--adapter", "--extra"],
         "press" => &["--line"],
         "shot" => &["--name"],
-        "wait" => &["--pattern", "--min-draws", "--state", "--timeout"],
+        "wait" => &["--pattern", "--min-draws", "--state", "--timeout", "--scripts"],
         "peek" => &["--address", "--length", "--out"],
         "poke" => &["--address", "--bytes"],
         "scan" => &["--float", "--tolerance", "--range", "--next", "--within", "--compare", "--word", "--out"],
-        "states" => &["--pattern"],
+        "states" => &["--pattern", "--scripts"],
         _ => &[],
     }
 }
@@ -130,6 +132,7 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
             "--word" => o.word = Some(value()?),
             "--next" => o.next = Some(value()?),
             "--state" => o.state = Some(value()?),
+            "--scripts" => o.scripts = Some(value()?),
             _ if o.action.is_empty() && !a.starts_with('-') => o.action = a.clone(),
             _ => return Err(format!("unknown argument {a}")),
         }
@@ -190,7 +193,13 @@ pub fn main(arguments: &[String]) -> i32 {
     match result {
         Ok(message) => {
             println!("{message}");
-            0
+            // A state that was already entered when the wait began is not a fresh entry: a plan
+            // that needs one can tell by the exit code.
+            if options.action == "wait" && message.contains(ALREADY) {
+                3
+            } else {
+                0
+            }
         }
         Err(e) => {
             eprintln!("error: {e}");
@@ -432,8 +441,8 @@ fn wait(o: &Options) -> Result<String, String> {
     }
 }
 
-/// The host address of guest address 0, from the SDK's line in the run's log (start keeps run.log
-/// to one run; the last line in its first MB is taken).
+/// The host address of guest address 0, from the SDK's line in the run's log (its first MB; start
+/// keeps run.log to one run, and a log with more than one run is refused).
 fn guest_base(run_dir: &Path) -> Result<u64, String> {
     // The SDK writes the line while it starts: only the log's start is read, not a long run's all.
     let mut bytes = Vec::new();
@@ -709,7 +718,16 @@ fn scan(o: &Options) -> Result<String, String> {
         let mut page = [0u8; PAGE as usize + 4];
         let mut page_at: Option<u32> = None;
         let mut page_ok = false;
-        while let Some((address, before)) = earlier.next()? {
+        loop {
+            let (address, before) = match earlier.next() {
+                Ok(Some(hit)) => hit,
+                Ok(None) => break,
+                Err(e) => {
+                    drop(hits);
+                    let _ = fs::remove_file(format!("{save}.part")); // no partial file left behind
+                    return Err(e);
+                }
+            };
             let start = address & !(PAGE - 1);
             if page_at != Some(start) {
                 page_at = Some(start);
@@ -879,6 +897,18 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
 /// Where the campaign keeps its loaded scripts (Yeti.big's compiled mission scripts).
 const SCRIPT_RANGE: (u64, u64) = (0x4000_0000, 0x5000_0000);
 
+/// The script range: --scripts min:max, or SCRIPT_RANGE (found in GRAW 1's training; other missions
+/// and GRAW 2 may keep their scripts elsewhere).
+fn script_range(o: &Options) -> Result<(u64, u64), String> {
+    let Some(text) = &o.scripts else { return Ok(SCRIPT_RANGE) };
+    let (a, b) = text.split_once(':').ok_or("--scripts is min:max")?;
+    let (a, b) = (number(a)?, number(b)?);
+    if a >= b || b > GUEST_END {
+        return Err("--scripts is min:max within guest memory, min below max".into());
+    }
+    Ok((a, b))
+}
+
 /// The trace operation that opens a script block in the campaign's script code, in guest memory.
 /// Blocks found so far had it in this order whether run or not; the reversed order (as Yeti.big
 /// stores words) is matched too in case a block keeps it.
@@ -936,9 +966,9 @@ fn trace_text(process: &Process, base: u64, address: u64) -> Vec<u8> {
 }
 
 /// Every script block in guest memory with a trace text, in address order.
-pub fn script_states(process: &Process, base: u64) -> Vec<ScriptState> {
+pub fn script_states(process: &Process, base: u64, range: (u64, u64)) -> Vec<ScriptState> {
     let mut found = Vec::new();
-    each_readable(process, base, SCRIPT_RANGE.0, SCRIPT_RANGE.1, |at, chunk| {
+    each_readable(process, base, range.0, range.1, |at, chunk| {
         for (i, op) in chunk.as_chunks::<4>().0.iter().enumerate() {
             if *op != TRACE_OP && *op != [0x1C, 0x0F, 0x0D, 0xE0] {
                 continue;
@@ -959,7 +989,7 @@ fn states(o: &Options) -> Result<String, String> {
     let base = guest_base(&o.run_dir)?;
     let pattern = o.pattern.as_deref().map(Pattern::new).transpose().map_err(|e| format!("bad --pattern: {e}"))?;
     let mut lines = Vec::new();
-    let found = script_states(&process, base);
+    let found = script_states(&process, base, script_range(o)?);
     if !process.running() {
         return Err("the game exited during the read: the list is not all there".into());
     }
@@ -973,6 +1003,10 @@ fn states(o: &Options) -> Result<String, String> {
     }
     Ok(lines.join("\n"))
 }
+
+/// Said by `wait --state` (and exit code 3) when the state was entered at its first scan: before the
+/// wait, or a copy left by an earlier load. Memory can't tell those apart.
+const ALREADY: &str = " (already: before the wait, or an earlier load's copy)";
 
 /// What `wait --state` makes of its scans. Freed memory can still hold an old load's blocks, already
 /// entered, beside the live ones, so a block counts only as it changes: one seen not entered that
@@ -1025,6 +1059,7 @@ impl StateWait {
 /// Until a script state matching the pattern has been entered (at once if one already was).
 fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
     let pattern = Pattern::new(pattern).map_err(|e| format!("bad --state: {e}"))?;
+    let scripts = script_range(o)?;
     let process = game_memory(&o.run_dir, false)?;
     let game = &process;
     let clock = Instant::now();
@@ -1047,7 +1082,7 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
     let mut scanned: Option<Instant> = None; // when the last full scan ended
     loop {
         let found: Vec<ScriptState> = if scanned.is_none_or(|t| t.elapsed() >= RESCAN) {
-            let found = script_states(&process, base).into_iter().filter(|s| pattern.is_match(&s.name)).collect();
+            let found = script_states(&process, base, scripts).into_iter().filter(|s| pattern.is_match(&s.name)).collect();
             scanned = Some(Instant::now());
             found
         } else {
@@ -1060,7 +1095,7 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
         };
         if let Some((name, already)) = tracker.scan(&found) {
             // Entered before the wait, or what is left of an earlier load: memory can't tell.
-            let already = if already { " (already: before the wait, or an earlier load's copy)" } else { "" };
+            let already = if already { ALREADY } else { "" };
             return Ok(format!("{:.1} s: {name}{already}", clock.elapsed().as_secs_f64()));
         }
         if !game.running() {

@@ -7,7 +7,8 @@ use crate::live::number;
 use crate::pattern::Pattern;
 
 const STRINGS_USAGE: &str = "\
-List the strings of a dumped image with their guest addresses.
+List the strings of a dumped image with their guest addresses: printable runs ended by a zero.
+A string cut short by any other byte is left out, with the rest up to the next zero.
 
     cargo xtask image-strings <image> [--base 0x82000000] [--min 5] [--pattern <regex>]
 ";
