@@ -268,8 +268,9 @@ fn start(o: &Options) -> Result<String, String> {
     let log = o.run_dir.join("run.log");
     if log.exists() {
         let previous = o.run_dir.join("run.previous.log");
-        // If the old copy is held open (a viewer), empty the log instead.
+        // If the old copy is held open (a viewer), empty the log instead (the old one is lost then).
         if fs::rename(&log, &previous).is_err() {
+            eprintln!("note: {} is held open, so the last run's log is not kept", previous.display());
             fs::write(&log, "").map_err(|e| {
                 // Lines of the new run after an old one could send the memory tools to the old
                 // run's memory base (and poke to the wrong place): refuse instead.
@@ -440,7 +441,13 @@ fn guest_base(run_dir: &Path) -> Result<u64, String> {
         .and_then(|f| f.take(1 << 20).read_to_end(&mut bytes))
         .map_err(|_| "the run has no log yet")?;
     let log = String::from_utf8_lossy(&bytes);
-    let line = log.lines().rev().find(|l| l.contains("Guest memory mapped at virtual base 0x"))
+    // More than one run in the log (a game started by an older xtask, which kept the old lines):
+    // which base is current can't be told for sure, so refuse.
+    let lines: Vec<&str> = log.lines().filter(|l| l.contains("Guest memory mapped at virtual base 0x")).collect();
+    if lines.len() > 1 {
+        return Err("run.log holds more than one run: stop the game and start it again with live start".into());
+    }
+    let line = lines.first().copied()
         .ok_or("the log has no guest memory line yet")?;
     let rest = line.split("virtual base 0x").nth(1).unwrap_or_default();
     let hex: String = rest.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
