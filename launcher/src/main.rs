@@ -637,13 +637,7 @@ fn main() -> eframe::Result {
     let result = eframe::run_native("GRAWBox", options, Box::new(|cc| Ok(Box::new(App::new(cc)))));
     // Without a console the reason would be lost.
     if let Err(e) = &result {
-        let _ = std::fs::write(
-            game::home().join("launcher-error.txt"),
-            format!(
-                "{e}
-"
-            ),
-        );
+        let _ = std::fs::write(game::home().join("launcher-error.txt"), format!("{e}\n"));
     }
     result
 }

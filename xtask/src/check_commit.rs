@@ -236,6 +236,15 @@ fn check_files(everything: bool) -> Result<Vec<String>, String> {
         }
         git(&["diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z"])?
     };
+    // The staged rustfmt.toml, copied out so rustfmt can read it. Older branches have none and were never formatted.
+    let rustfmt_config = match git_bytes(&["show", ":rustfmt.toml"]) {
+        Ok(config) => {
+            let path = std::env::temp_dir().join(format!("grawbox-check-commit-{}.toml", std::process::id()));
+            fs::write(&path, config).map_err(|e| format!("{}: {e}", path.display()))?;
+            Some(path)
+        }
+        Err(_) => None,
+    };
     for path in names.split('\0').filter(|p| !p.is_empty()) {
         let listing = git(&["ls-files", "-s", "--", path])?;
         let mode = listing.split(' ').next().unwrap_or("");
@@ -245,21 +254,29 @@ fn check_files(everything: bool) -> Result<Vec<String>, String> {
         }
         let data = git_bytes(&["show", &format!(":{path}")])?;
         check_file(path, &data, &words, &mut problems);
-        // Older branches have no rustfmt.toml and were never formatted.
-        if path.ends_with(".rs") && Path::new("rustfmt.toml").is_file() && formatted(&data)? != data {
-            problems.push(format!("{path}: not formatted; run cargo fmt"));
+        if let (true, Some(config)) = (path.ends_with(".rs"), &rustfmt_config) {
+            match formatted(path, &data, config) {
+                Ok(formatted) if formatted != data => problems.push(format!("{path}: not formatted; run cargo fmt")),
+                Ok(_) => {}
+                Err(error) => problems.push(format!("{path}: {error}")),
+            }
         }
+    }
+    if let Some(config) = rustfmt_config {
+        let _ = fs::remove_file(config);
     }
     Ok(problems)
 }
 
-/// The staged copy as rustfmt would write it, so unstaged edits neither hide nor cause a problem.
-fn formatted(data: &[u8]) -> Result<Vec<u8>, String> {
+/// The staged copy as rustfmt would write it, so unstaged edits neither hide nor cause a problem. The local rustfmt
+/// should be the latest stable one, which CI uses.
+fn formatted(path: &str, data: &[u8], config: &Path) -> Result<Vec<u8>, String> {
     use std::io::Write;
     use std::process::Stdio;
-    // Every crate in the workspace is on this edition.
+    let edition = edition(path)?;
     let mut child = Command::new("rustfmt")
-        .args(["--edition", "2021", "--config-path", "rustfmt.toml", "--emit", "stdout"])
+        .args(["--edition", &edition, "--emit", "stdout", "--config-path"])
+        .arg(config)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -272,6 +289,21 @@ fn formatted(data: &[u8]) -> Result<Vec<u8>, String> {
         return Err(format!("rustfmt failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
     }
     Ok(output.stdout)
+}
+
+/// The edition in the staged Cargo.toml of the crate that holds `path`, as `cargo fmt` would use.
+fn edition(path: &str) -> Result<String, String> {
+    let mut folder = path;
+    while let Some(at) = folder.rfind('/') {
+        folder = &folder[..at];
+        let Ok(manifest) = git(&["show", &format!(":{folder}/Cargo.toml")]) else { continue };
+        let edition = split_lines(&manifest).into_iter().find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == "edition").then(|| value.trim().trim_matches('"').to_string())
+        });
+        return edition.ok_or_else(|| format!("{folder}/Cargo.toml names no edition"));
+    }
+    Err("not in a crate".into())
 }
 
 fn check_message(path: &Path) -> Result<Vec<String>, String> {
