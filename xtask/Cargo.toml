@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
+rust-version = "1.88" # as_chunks
 
 [dependencies]
 x360 = { package = "grawbox-x360", path = "../x360" }
