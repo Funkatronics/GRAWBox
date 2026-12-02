@@ -64,3 +64,7 @@ fields) are stored as the disc entry's index and, per changed dword, the XOR wit
 the fields set at bind, never instruction words. Every rebuilt shader is checked against its recorded hash. Recipe
 files are kept out of the repository (`private/recipes/`); whether releases ship them is the owner's call, and
 `cargo xtask release` includes them only when they are there.
+- **2026-12-01, agent playtests (#87):** test runs read what the game is doing from its memory (script states, the
+  player's position, the view), not from captures, and play by steps that end on a script state. Plans are written from
+  a completed run and replay without model calls; raw input recordings are not used. GRAW 1's campaign scripts are the
+  Yeti engine's, compiled in `Yeti.big`; the `.mis` scripts on the disc are the multiplayer program's.
