@@ -1028,28 +1028,23 @@ fn states(o: &Options) -> Result<String, String> {
 /// wait, or a copy left by an earlier load. Memory can't tell those apart.
 const ALREADY: &str = " (already: before the wait, or an earlier load's copy)";
 
-/// What `wait --state` makes of its scans. Freed memory can still hold an old load's blocks, already
-/// entered, beside the live ones, so a block counts only as it changes: one seen not entered that
-/// turns entered, or one that first shows up entered after the first scan (it loaded and ran during
-/// the wait). Before anything, a state whose every copy is entered ran before the wait.
+/// What `wait --state` makes of its scans, kept simple on purpose:
+/// - at the first scan, any matching block already entered means "already" (exit 3): entered before
+///   the wait, or a copy left by an earlier load; memory can't tell which, so the wait doesn't guess;
+/// - after that, a matching block counts as entered during the wait when it turns entered, or shows
+///   up entered at an address that held no block or another state before (loaded and run between
+///   two reads).
+///
+/// Not seen: a block loaded again where the same state's entered copy was, and run before any read
+/// caught it not entered. A plan that needs such an entry waits for a later state instead.
 #[derive(Default)]
 struct StateWait {
-    /// Each block seen, by address: its name and whether it was entered then (all scripts, not
-    /// only the matching ones, so reloads show). None before the first scan.
+    /// Each block seen, by address: its name and whether it was entered. None before the first scan.
     seen: Option<HashMap<u32, (String, bool)>>,
     /// Blocks whose name couldn't be read at the first scan (mid-conversion, say): one of them read
     /// later as entered may have been entered before the wait, so it counts as already.
     unread_at_start: std::collections::HashSet<u32>,
 }
-
-/// "[Script]" of "[Script][State]".
-fn script_of(name: &str) -> &str {
-    name.find(']').map_or(name, |end| &name[..=end])
-}
-
-/// How far from a block seen loaded again its script's other blocks are taken to be part of the
-/// same load (a script's blocks were within 16 KB of each other in training).
-const LOAD_SPAN: u32 = 0x10000;
 
 impl StateWait {
     /// The first scan's unreadable blocks (later calls are ignored).
@@ -1059,55 +1054,32 @@ impl StateWait {
         }
     }
 
-    /// The blocks to read between full scans: every block of the scripts that have a matching state.
-    fn addresses(&self, pattern: &Pattern) -> Vec<u32> {
-        let Some(seen) = &self.seen else { return Vec::new() };
-        let scripts: std::collections::HashSet<&str> =
-            seen.values().filter(|(n, _)| pattern.is_match(n)).map(|(n, _)| script_of(n)).collect();
-        seen.iter().filter(|(_, (n, _))| scripts.contains(script_of(n))).map(|(a, _)| *a).collect()
+    /// The matching blocks seen so far, to read between full scans.
+    fn addresses(&self) -> Vec<u32> {
+        self.seen.as_ref().map(|s| s.keys().copied().collect()).unwrap_or_default()
     }
 
-    /// The matching state entered, and whether it was before the wait, or None to keep waiting.
-    /// `found` is a full scan's blocks, or a re-read of some already seen.
-    fn scan(&mut self, found: &[ScriptState], pattern: &Pattern) -> Option<(String, bool)> {
+    /// The matching state entered, and whether it was already, or None to keep waiting. `found`
+    /// holds matching blocks only: a full scan's, or a re-read of those already seen.
+    fn scan(&mut self, found: &[ScriptState]) -> Option<(String, bool)> {
         let Some(seen) = &mut self.seen else {
-            let mut copies: HashMap<&str, (usize, usize)> = HashMap::new(); // name -> (copies, entered)
-            for s in found.iter().filter(|s| pattern.is_match(&s.name)) {
-                let c = copies.entry(&s.name).or_default();
-                c.0 += 1;
-                c.1 += s.entered as usize;
-            }
-            let mut done: Vec<&str> = copies.iter().filter(|(_, c)| c.0 == c.1).map(|(n, _)| *n).collect();
-            done.sort_unstable();
-            if let Some(name) = done.first() {
-                return Some((name.to_string(), true));
+            if let Some(s) = found.iter().filter(|s| s.entered).min_by(|a, b| a.name.cmp(&b.name)) {
+                return Some((s.name.clone(), true));
             }
             self.seen = Some(found.iter().map(|s| (s.address, (s.name.clone(), s.entered))).collect());
             return None;
         };
-        // A block seen entered that reads not entered now was loaded again: its script's other
-        // entered blocks nearby are from before that load, and count as not entered.
-        let reloads: Vec<(u32, String)> = found.iter()
-            .filter(|s| !s.entered && seen.get(&s.address).is_some_and(|(_, e)| *e))
-            .map(|s| (s.address, script_of(&s.name).to_string()))
-            .collect();
-        for (at, script) in &reloads {
-            for (address, (name, entered)) in seen.iter_mut() {
-                if *entered && script_of(name) == script && address.abs_diff(*at) < LOAD_SPAN {
-                    *entered = false;
-                }
-            }
-        }
         for s in found {
-            let matching = pattern.is_match(&s.name);
-            match seen.get(&s.address).map(|(_, e)| *e) {
-                Some(true) if s.entered => {} // entered before the wait
-                Some(false) if s.entered && matching => return Some((s.name.clone(), false)),
-                None if s.entered && matching => {
-                    return Some((s.name.clone(), self.unread_at_start.contains(&s.address)));
+            let before = seen.get(&s.address);
+            let same_block = before.is_some_and(|(name, _)| *name == s.name);
+            match before {
+                Some((_, true)) if same_block && s.entered => {} // entered before, still
+                _ if s.entered => {
+                    let already = !same_block && self.unread_at_start.contains(&s.address);
+                    return Some((s.name.clone(), already));
                 }
                 _ => {
-                    seen.insert(s.address, (s.name.clone(), s.entered));
+                    seen.insert(s.address, (s.name.clone(), false));
                 }
             }
         }
@@ -1146,16 +1118,15 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
             let (found, unread) = script_states(&process, base, scripts);
             tracker.note_unread(&unread);
             scanned = Some(Instant::now());
-            found // all scripts' blocks: the tracker needs them to see reloads
+            found.into_iter().filter(|s| pattern.is_match(&s.name)).collect()
         } else {
-            // Between scans, every block of the matching scripts seen so far, entered or not: one
-            // loaded again in the same place shows as not entered, then entered, and counts.
-            tracker.addresses(&pattern).into_iter().filter_map(|address| {
+            // Between scans, the matching blocks seen so far, entered or not.
+            tracker.addresses().into_iter().filter_map(|address| {
                 let (name, entered) = state_name(&trace_text(&process, base, address as u64))?;
-                Some(ScriptState { address, name, entered })
+                pattern.is_match(&name).then_some(ScriptState { address, name, entered })
             }).collect()
         };
-        if let Some((name, already)) = tracker.scan(&found, &pattern) {
+        if let Some((name, already)) = tracker.scan(&found) {
             // Entered before the wait, or what is left of an earlier load: memory can't tell.
             let already = if already { ALREADY } else { "" };
             return Ok(format!("{:.1} s: {name}{already}", clock.elapsed().as_secs_f64()));
@@ -1164,7 +1135,7 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
             return Err("the game exited while waiting".into());
         }
         if clock.elapsed() >= Duration::from_secs(o.timeout) {
-            return Err(if tracker.seen.as_ref().is_none_or(|s| !s.values().any(|(n, _)| pattern.is_match(n))) {
+            return Err(if tracker.seen.as_ref().is_none_or(|s| s.is_empty()) {
                 format!("no state matched in {} s", o.timeout)
             } else {
                 format!("not entered in {} s", o.timeout)
@@ -1239,41 +1210,27 @@ mod tests {
     #[test]
     fn waits_only_for_changes() {
         let at = |address: u32, name: &str, entered: bool| ScriptState { address, name: name.into(), entered };
-        let p = |text: &str| Pattern::new(text).unwrap();
-        // Every copy entered at the start: ran before.
+        // Any copy entered at the first scan: already (before the wait, or an earlier load's copy).
         let mut w = StateWait::default();
-        assert_eq!(w.scan(&[at(1, "[S][A]", true)], &p("A")), Some(("[S][A]".into(), true)));
-        // An entered stale copy beside a live one not entered: keep waiting, then the live one turns.
+        assert_eq!(w.scan(&[at(1, "[S][A]", true), at(2, "[S][A]", false)]), Some(("[S][A]".into(), true)));
+        // Not entered at first, then entered: entered during the wait.
         let mut w = StateWait::default();
-        assert_eq!(w.scan(&[at(1, "[S][A]", true), at(2, "[S][A]", false)], &p("A")), None);
-        assert_eq!(w.scan(&[at(1, "[S][A]", true), at(2, "[S][A]", false)], &p("A")), None);
-        assert_eq!(w.scan(&[at(1, "[S][A]", true), at(2, "[S][A]", true)], &p("A")), Some(("[S][A]".into(), false)));
+        assert_eq!(w.scan(&[at(2, "[S][A]", false)]), None);
+        assert_eq!(w.scan(&[at(2, "[S][A]", false)]), None);
+        assert_eq!(w.scan(&[at(2, "[S][A]", true)]), Some(("[S][A]".into(), false)));
         // Not loaded at first; loaded and run between two scans: entered during the wait.
         let mut w = StateWait::default();
-        assert_eq!(w.scan(&[], &p("B")), None);
-        assert_eq!(w.scan(&[at(5, "[S][B]", true)], &p("B")), Some(("[S][B]".into(), false)));
-        // Loaded again at an address where an entered copy was: watched anew, then entered.
+        assert_eq!(w.scan(&[]), None);
+        assert_eq!(w.scan(&[at(5, "[S][B]", true)]), Some(("[S][B]".into(), false)));
+        // Another state now where a different one was: a new block.
         let mut w = StateWait::default();
-        assert_eq!(w.scan(&[at(7, "[S][C]", true), at(8, "[S][C]", false)], &p("C")), None);
-        assert_eq!(w.scan(&[at(7, "[S][C]", false), at(8, "[S][C]", false)], &p("C")), None);
-        assert_eq!(w.scan(&[at(7, "[S][C]", true), at(8, "[S][C]", false)], &p("C")), Some(("[S][C]".into(), false)));
-        // Loaded again and entered between two reads, so never seen not entered: another block of
-        // the same script reads not entered again, which shows the reload.
-        let mut w = StateWait::default();
-        let first = [at(0x100, "[T][A]", true), at(0x140, "[T][Z]", true), at(0x9000_0000, "[T][A]", false)];
-        assert_eq!(w.scan(&first, &p("A")), None);
-        assert_eq!(w.scan(&[at(0x100, "[T][A]", true), at(0x140, "[T][Z]", false)], &p("A")),
-                   Some(("[T][A]".into(), false)));
-        // A stale copy far from the reload stays stale.
-        let mut w = StateWait::default();
-        let first = [at(0x100, "[T][A]", true), at(0x8000_0000, "[T][Z]", true), at(0x9000_0000, "[T][A]", false)];
-        assert_eq!(w.scan(&first, &p("A")), None);
-        assert_eq!(w.scan(&[at(0x8000_0000, "[T][Z]", false), at(0x100, "[T][A]", true)], &p("A")), None);
+        assert_eq!(w.scan(&[at(7, "[S][C]", false)]), None);
+        assert_eq!(w.scan(&[at(7, "[T][C]", true)]), Some(("[T][C]".into(), false)));
         // Unreadable at the first scan (mid-conversion), entered later: it may have run before.
         let mut w = StateWait::default();
         w.note_unread(&[9]);
-        assert_eq!(w.scan(&[], &p("D")), None);
-        assert_eq!(w.scan(&[at(9, "[S][D]", true)], &p("D")), Some(("[S][D]".into(), true)));
+        assert_eq!(w.scan(&[]), None);
+        assert_eq!(w.scan(&[at(9, "[S][D]", true)]), Some(("[S][D]".into(), true)));
     }
 
     #[test]
