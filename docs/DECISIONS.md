@@ -40,7 +40,8 @@
   assets, title updates and keys never ship; translated source is never committed. Owner's rule from the start.
 - **2026-11-30, tooling:** project tools move to `cargo xtask` (Rust, already needed for the launcher). Python and
   PowerShell are gone (issue #67). The launcher, the disc and title update reader (`x360/`) and `xtask/` share one
-  workspace.
+  workspace. Since 2026-12-01 the SDK build needs no Python either: `patches/glslang-f4f1d8a3-no-python.patch`
+  does in CMake what glslang's `build_info.py` did.
 
 ## Releases are built locally
 
