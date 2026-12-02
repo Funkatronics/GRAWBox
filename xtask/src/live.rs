@@ -141,7 +141,8 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
     if !["start", "press", "shot", "wait", "peek", "poke", "scan", "states", "stop"].contains(&o.action.as_str()) {
         return Err(format!("unknown action \"{}\" (start, press, shot, wait, peek, poke, scan, states or stop)", o.action));
     }
-    if let Some(a) = given.iter().find(|a| !allowed(&o.action).contains(&a.as_str())) {
+    // --timeout is taken by every action, as before (only wait and the controllers use it).
+    if let Some(a) = given.iter().find(|a| a.as_str() != "--timeout" && !allowed(&o.action).contains(&a.as_str())) {
         return Err(format!("{} takes no {a}", o.action));
     }
     if o.tolerance.is_some() && o.float.is_none() {
@@ -236,6 +237,13 @@ fn game_memory(run_dir: &Path, write: bool) -> Result<Process, String> {
     }
 }
 
+
+/// A file the tools write or read for a run: a relative path is in the run folder, so nothing taken
+/// from the game's memory lands in the working directory (the repository, often).
+fn in_run(run_dir: &Path, p: &str) -> String {
+    let path = Path::new(p);
+    if path.is_absolute() { p.to_string() } else { run_dir.join(path).display().to_string() }
+}
 fn existing(path: &str) -> Result<PathBuf, String> {
     let p = std::path::absolute(path).map_err(|e| format!("{path}: {e}"))?;
     if !p.exists() {
@@ -280,7 +288,7 @@ fn start(o: &Options) -> Result<String, String> {
         let previous = o.run_dir.join("run.previous.log");
         // If the old copy is held open (a viewer), empty the log instead (the old one is lost then).
         if fs::rename(&log, &previous).is_err() {
-            eprintln!("note: {} is held open, so the last run's log is not kept", previous.display());
+            eprintln!("note: {} or {} is held open, so the last run's log is not kept", log.display(), previous.display());
             fs::write(&log, "").map_err(|e| {
                 // Lines of the new run after an old one could send the memory tools to the old
                 // run's memory base (and poke to the wrong place): refuse instead.
@@ -512,7 +520,8 @@ fn peek(o: &Options) -> Result<String, String> {
         at = end;
     }
     if let Some(out) = &o.out {
-        fs::write(out, &bytes).map_err(|e| format!("{out}: {e}"))?;
+        let out = in_run(&o.run_dir, out);
+        fs::write(&out, &bytes).map_err(|e| format!("{out}: {e}"))?;
         return Ok(format!("wrote {length} bytes to {out}, {unreadable} unreadable"));
     }
     if unreadable > 0 {
@@ -583,7 +592,7 @@ fn each_readable(process: &Process, base: u64, from: u64, to: u64, mut each: imp
         if process.read(base + at, &mut chunk[..size]) {
             each(at, &chunk[..size]);
         } else {
-            let mut page = at;
+            let mut page = at & !(PAGE - 1); // whole pages, so a readable one beside an unreadable one counts
             while page < at + size as u64 {
                 let n = PAGE.min(at + size as u64 - page) as usize;
                 if process.read(base + page, &mut chunk[..n]) {
@@ -710,11 +719,10 @@ fn scan(o: &Options) -> Result<String, String> {
             && next.is_none_or(|(a, b)| process.read(base + address as u64 + 4, &mut bytes) && (a..=b).contains(&f32::from_be_bytes(bytes)))
     };
     // Read before the file is made, as --within and --out may name the same file.
-    // Relative files are in the run folder, where the default scan.bin goes too.
-    let in_run = |p: &str| { let path = Path::new(p); if path.is_absolute() { p.to_string() } else { o.run_dir.join(path).display().to_string() } };
-    let within = o.within.as_deref().map(in_run);
+    let run_file = |p: &str| in_run(&o.run_dir, p);
+    let within = o.within.as_deref().map(run_file);
     let earlier = within.as_deref().map(HitReader::open).transpose()?;
-    let save = o.out.as_deref().map(in_run).unwrap_or_else(|| o.run_dir.join("scan.bin").display().to_string());
+    let save = o.out.as_deref().map(run_file).unwrap_or_else(|| o.run_dir.join("scan.bin").display().to_string());
     let mut hits = Hits::create(&save)?;
     if let Some(mut earlier) = earlier {
         // Hits come in address order: each page of memory is read once, not once per hit.
@@ -851,7 +859,8 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
     }
     let process = game_memory(&o.run_dir, false)?;
     let base = guest_base(&o.run_dir)?;
-    let mut out = o.out.as_deref()
+    let out_path = o.out.as_deref().map(|p| in_run(&o.run_dir, p));
+    let mut out = out_path.as_deref()
         .map(|path| fs::File::create(format!("{path}.part")).map(std::io::BufWriter::new).map_err(|e| format!("{path}.part: {e}")))
         .transpose()?;
     let (mut count, mut shown, mut error) = (0u64, Vec::new(), None);
@@ -881,12 +890,12 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
         if let Err(e) = result {
             // A list cut short must not pass for a whole one.
             drop(file);
-            let _ = fs::remove_file(format!("{}.part", o.out.as_deref().unwrap_or_default()));
+            let _ = fs::remove_file(format!("{}.part", out_path.as_deref().unwrap_or_default()));
             return Err(format!("--out: {e}"));
         }
         drop(file); // closed before the rename, which Windows refuses on an open file
         // Only a whole list takes the name: an earlier one there stays if this fails.
-        let path = o.out.as_deref().unwrap_or_default();
+        let path = out_path.as_deref().unwrap_or_default();
         if let Err(e) = fs::rename(format!("{path}.part"), path) {
             let _ = fs::remove_file(format!("{path}.part"));
             return Err(format!("{path}: {e}"));
@@ -970,8 +979,10 @@ fn trace_text(process: &Process, base: u64, address: u64) -> Vec<u8> {
 }
 
 /// Every script block in guest memory with a trace text, in address order.
-pub fn script_states(process: &Process, base: u64, range: (u64, u64)) -> Vec<ScriptState> {
+/// Also the blocks whose name couldn't be read either way (caught mid-conversion, say), by address.
+pub fn script_states(process: &Process, base: u64, range: (u64, u64)) -> (Vec<ScriptState>, Vec<u32>) {
     let mut found = Vec::new();
+    let mut unread = Vec::new();
     each_readable(process, base, range.0, range.1, |at, chunk| {
         for (i, op) in chunk.as_chunks::<4>().0.iter().enumerate() {
             if *op != TRACE_OP && *op != [0x1C, 0x0F, 0x0D, 0xE0] {
@@ -979,12 +990,13 @@ pub fn script_states(process: &Process, base: u64, range: (u64, u64)) -> Vec<Scr
             }
             let address = at + 4 * i as u64;
             // Read again on its own: the text can run past this piece.
-            if let Some((name, entered)) = state_name(&trace_text(process, base, address)) {
-                found.push(ScriptState { address: address as u32, name, entered });
+            match state_name(&trace_text(process, base, address)) {
+                Some((name, entered)) => found.push(ScriptState { address: address as u32, name, entered }),
+                None => unread.push(address as u32),
             }
         }
     });
-    found
+    (found, unread)
 }
 
 /// The script states in the game's memory, entered or not.
@@ -993,7 +1005,7 @@ fn states(o: &Options) -> Result<String, String> {
     let base = guest_base(&o.run_dir)?;
     let pattern = o.pattern.as_deref().map(Pattern::new).transpose().map_err(|e| format!("bad --pattern: {e}"))?;
     let mut lines = Vec::new();
-    let found = script_states(&process, base, script_range(o)?);
+    let (found, _) = script_states(&process, base, script_range(o)?);
     if !process.running() {
         return Err("the game exited during the read: the list is not all there".into());
     }
@@ -1020,9 +1032,19 @@ const ALREADY: &str = " (already: before the wait, or an earlier load's copy)";
 struct StateWait {
     /// Each block seen and whether it was entered then; None before the first scan.
     seen: Option<HashMap<u32, bool>>,
+    /// Blocks whose name couldn't be read at the first scan (mid-conversion, say): one of them read
+    /// later as entered may have been entered before the wait, so it counts as already.
+    unread_at_start: std::collections::HashSet<u32>,
 }
 
 impl StateWait {
+    /// The first scan's unreadable blocks (later calls are ignored).
+    fn note_unread(&mut self, unread: &[u32]) {
+        if self.seen.is_none() {
+            self.unread_at_start = unread.iter().copied().collect();
+        }
+    }
+
     /// The blocks seen so far, to read between full scans.
     fn addresses(&self) -> Vec<u32> {
         self.seen.as_ref().map(|s| s.keys().copied().collect()).unwrap_or_default()
@@ -1049,7 +1071,8 @@ impl StateWait {
         for s in found {
             match seen.get(&s.address) {
                 Some(true) if s.entered => {} // entered before the wait
-                Some(false) | None if s.entered => return Some((s.name.clone(), false)),
+                Some(false) if s.entered => return Some((s.name.clone(), false)),
+                None if s.entered => return Some((s.name.clone(), self.unread_at_start.contains(&s.address))),
                 // Not entered: new, or loaded again where an entered copy was. Watched from now.
                 _ => {
                     seen.insert(s.address, false);
@@ -1088,7 +1111,9 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
     let mut scanned: Option<Instant> = None; // when the last full scan ended
     loop {
         let found: Vec<ScriptState> = if scanned.is_none_or(|t| t.elapsed() >= RESCAN) {
-            let found = script_states(&process, base, scripts).into_iter().filter(|s| pattern.is_match(&s.name)).collect();
+            let (found, unread) = script_states(&process, base, scripts);
+            tracker.note_unread(&unread);
+            let found = found.into_iter().filter(|s| pattern.is_match(&s.name)).collect();
             scanned = Some(Instant::now());
             found
         } else {
@@ -1200,6 +1225,11 @@ mod tests {
         assert_eq!(w.scan(&[at(7, "[S][C]", true), at(8, "[S][C]", false)]), None);
         assert_eq!(w.scan(&[at(7, "[S][C]", false), at(8, "[S][C]", false)]), None);
         assert_eq!(w.scan(&[at(7, "[S][C]", true), at(8, "[S][C]", false)]), Some(("[S][C]".into(), false)));
+        // Unreadable at the first scan (mid-conversion), entered later: it may have run before.
+        let mut w = StateWait::default();
+        w.note_unread(&[9]);
+        assert_eq!(w.scan(&[]), None);
+        assert_eq!(w.scan(&[at(9, "[S][D]", true)]), Some(("[S][D]".into(), true)));
     }
 
     #[test]
