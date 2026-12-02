@@ -1,11 +1,11 @@
 //! The two games: what their files are, whether they are in place, and starting them.
 
-use x360::{sha1_of, Source};
 use crate::settings::Settings;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use x360::{sha1_of, Source};
 
 pub struct Game {
     pub id: &'static str,
@@ -52,10 +52,7 @@ pub enum Ready {
 }
 
 pub fn home() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-        .unwrap_or_else(|| PathBuf::from("."))
+    std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."))
 }
 
 impl Game {
@@ -168,8 +165,7 @@ pub struct Import {
 impl Import {
     pub fn start(path: &Path, s: &Settings) -> Result<Import, String> {
         let mut source = Source::open(path)?;
-        let game = recognize(&source)
-            .ok_or("this is not a disc or title update of either game's campaign")?;
+        let game = recognize(&source).ok_or("this is not a disc or title update of either game's campaign")?;
         let disc = source.is_disc();
         let names: Vec<String> = if disc {
             source.files().keys().cloned().collect()
@@ -182,29 +178,18 @@ impl Import {
         let root = if disc { game.data().join("game") } else { game.game_dir(s) };
         if let Some(space) = free_space(&root) {
             if space < total + (1 << 28) {
-                return Err(format!(
-                    "not enough free space: {:.1} GB are needed",
-                    (total + (1 << 28)) as f64 / 1e9
-                ));
+                return Err(format!("not enough free space: {:.1} GB are needed", (total + (1 << 28)) as f64 / 1e9));
             }
         }
-        let import = Import {
-            game,
-            disc,
-            done: Arc::default(),
-            total,
-            stop: Arc::default(),
-            result: Arc::default(),
-        };
+        let import = Import { game, disc, done: Arc::default(), total, stop: Arc::default(), result: Arc::default() };
         let (done, stop, result) = (import.done.clone(), import.stop.clone(), import.result.clone());
         std::thread::spawn(move || {
             let mut progress = |n: u64| {
                 done.fetch_add(n, Ordering::Relaxed);
                 !stop.load(Ordering::Relaxed)
             };
-            let outcome = names.iter().try_for_each(|n| {
-                source.write(n, &root, &mut progress).map_err(|e| format!("{n}: {e}"))
-            });
+            let outcome =
+                names.iter().try_for_each(|n| source.write(n, &root, &mut progress).map_err(|e| format!("{n}: {e}")));
             let kind = if disc { "Disc" } else { "Title update" };
             *result.lock().unwrap() = Some(outcome.map(|_| format!("{kind} of {} copied", game.name)));
         });

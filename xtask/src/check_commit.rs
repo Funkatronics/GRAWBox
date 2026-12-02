@@ -15,20 +15,46 @@ Refuse commits that would publish game files, generated code, secrets or persona
 
 Private words (names, host names) go one per line in .git/private-words, and phrases a commit message must not carry
 (attribution lines) one per line in .git/blocked-attribution. Git never tracks either file; both must exist.
+Rust files must also be formatted as `cargo fmt` leaves them.
 ";
 
 const MAX_BYTES: usize = 512 * 1024;
 const ALLOWED_SUFFIXES: &[&str] = &[
-    ".md", ".txt", ".ps1", ".sh", ".bat", ".toml", ".json", ".cmake", ".yml", ".yaml", ".cpp",
-    ".cc", ".c", ".h", ".hpp", ".inl", ".java", ".kt", ".kts", ".gradle", ".xml", ".hlsl", ".glsl",
-    ".rc", ".in", ".diff", ".patch", ".svg", ".properties", ".rs", ".lock",
+    ".md",
+    ".txt",
+    ".ps1",
+    ".sh",
+    ".bat",
+    ".toml",
+    ".json",
+    ".cmake",
+    ".yml",
+    ".yaml",
+    ".cpp",
+    ".cc",
+    ".c",
+    ".h",
+    ".hpp",
+    ".inl",
+    ".java",
+    ".kt",
+    ".kts",
+    ".gradle",
+    ".xml",
+    ".hlsl",
+    ".glsl",
+    ".rc",
+    ".in",
+    ".diff",
+    ".patch",
+    ".svg",
+    ".properties",
+    ".rs",
+    ".lock",
 ];
-const ALLOWED_NAMES: &[&str] =
-    &["LICENSE", "NOTICE", ".gitignore", ".gitattributes", "CMakeLists.txt"];
-const BLOCKED_PARTS: &[&str] = &[
-    "private", "generated", "assets", "game", "out", "build", ".tools", "captures", "title-updates",
-    "logs",
-];
+const ALLOWED_NAMES: &[&str] = &["LICENSE", "NOTICE", ".gitignore", ".gitattributes", "CMakeLists.txt"];
+const BLOCKED_PARTS: &[&str] =
+    &["private", "generated", "assets", "game", "out", "build", ".tools", "captures", "title-updates", "logs"];
 const BLOCKED_MAGIC: &[(&[u8], &str)] = &[
     (b"XEX1", "Xbox 360 executable"),
     (b"XEX2", "Xbox 360 executable"),
@@ -115,11 +141,7 @@ fn to_top(arguments: &[String]) -> Result<Vec<String>, String> {
 fn git_bytes(arguments: &[&str]) -> Result<Vec<u8>, String> {
     let output = Command::new("git").args(arguments).output().map_err(|e| format!("git: {e}"))?;
     if !output.status.success() {
-        return Err(format!(
-            "git {} failed: {}",
-            arguments.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        return Err(format!("git {} failed: {}", arguments.join(" "), String::from_utf8_lossy(&output.stderr).trim()));
     }
     Ok(output.stdout)
 }
@@ -140,12 +162,8 @@ fn local_list(name: &str, what: &str) -> Result<Vec<Vec<char>>, String> {
         return Err(format!("check_commit: .git/{name} is missing; add one {what} per line"));
     }
     let text = fs::read_to_string(&path).map_err(|e| format!("check_commit: {e}"))?;
-    let words: Vec<Vec<char>> = split_lines(&text)
-        .iter()
-        .map(|line| line.trim())
-        .filter(|line| !line.is_empty())
-        .map(lower)
-        .collect();
+    let words: Vec<Vec<char>> =
+        split_lines(&text).iter().map(|line| line.trim()).filter(|line| !line.is_empty()).map(lower).collect();
     if words.is_empty() {
         return Err(format!("check_commit: .git/{name} is empty"));
     }
@@ -174,11 +192,8 @@ fn check_text(text: &str, words: &[Vec<char>], place: &str, problems: &mut Vec<S
 fn check_file(path: &str, data: &[u8], words: &[Vec<char>], problems: &mut Vec<String>) {
     let parts: Vec<&str> = path.split('/').collect();
     let (name, folders) = parts.split_last().unwrap();
-    let mut blocked: Vec<&str> = BLOCKED_PARTS
-        .iter()
-        .copied()
-        .filter(|b| folders.iter().any(|part| part.to_lowercase() == *b))
-        .collect();
+    let mut blocked: Vec<&str> =
+        BLOCKED_PARTS.iter().copied().filter(|b| folders.iter().any(|part| part.to_lowercase() == *b)).collect();
     blocked.sort();
     if let Some(first) = blocked.first() {
         problems.push(format!("{path}: folder '{first}' must not be committed"));
@@ -230,8 +245,33 @@ fn check_files(everything: bool) -> Result<Vec<String>, String> {
         }
         let data = git_bytes(&["show", &format!(":{path}")])?;
         check_file(path, &data, &words, &mut problems);
+        // Older branches have no rustfmt.toml and were never formatted.
+        if path.ends_with(".rs") && Path::new("rustfmt.toml").is_file() && formatted(&data)? != data {
+            problems.push(format!("{path}: not formatted; run cargo fmt"));
+        }
     }
     Ok(problems)
+}
+
+/// The staged copy as rustfmt would write it, so unstaged edits neither hide nor cause a problem.
+fn formatted(data: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    // Every crate in the workspace is on this edition.
+    let mut child = Command::new("rustfmt")
+        .args(["--edition", "2021", "--config-path", "rustfmt.toml", "--emit", "stdout"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("rustfmt: {e} (rustup component add rustfmt)"))?;
+    // rustfmt reads all of its input before writing, so this cannot fill both pipes at once.
+    child.stdin.take().unwrap().write_all(data).map_err(|e| format!("rustfmt: {e}"))?;
+    let output = child.wait_with_output().map_err(|e| format!("rustfmt: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("rustfmt failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(output.stdout)
 }
 
 fn check_message(path: &Path) -> Result<Vec<String>, String> {
@@ -420,9 +460,7 @@ fn email(line: &[char]) -> bool {
         }
         let label = run(line, at + 1, |c| c.is_ascii_alphanumeric() || c == '-');
         let dot = at + 1 + label;
-        label > 0
-            && line.get(dot) == Some(&'.')
-            && run(line, dot + 1, |c| c.is_ascii_alphabetic() || c == '.') >= 2
+        label > 0 && line.get(dot) == Some(&'.') && run(line, dot + 1, |c| c.is_ascii_alphabetic() || c == '.') >= 2
     })
 }
 
@@ -436,8 +474,8 @@ fn github_token(line: &[char]) -> bool {
             && line.get(at + 2).is_some_and(|c| "pousr".contains(*c))
             && line.get(at + 3) == Some(&'_')
             && run(line, at + 4, |c| c.is_ascii_alphanumeric()) >= 20;
-        let long = is_at(line, at, "github_pat_")
-            && run(line, at + 11, |c| c.is_ascii_alphanumeric() || c == '_') >= 20;
+        let long =
+            is_at(line, at, "github_pat_") && run(line, at + 11, |c| c.is_ascii_alphanumeric() || c == '_') >= 20;
         short || long
     })
 }

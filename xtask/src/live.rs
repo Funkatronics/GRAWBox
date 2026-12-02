@@ -276,8 +276,8 @@ fn wait(o: &Options) -> Result<String, String> {
         offset = f.metadata().map(|m| m.len()).unwrap_or(0);
         if offset > 0 {
             let mut last = [0u8];
-            partial = f.seek(SeekFrom::Start(offset - 1)).and_then(|_| f.read_exact(&mut last)).is_ok()
-                && last[0] != b'\n';
+            partial =
+                f.seek(SeekFrom::Start(offset - 1)).and_then(|_| f.read_exact(&mut last)).is_ok() && last[0] != b'\n';
         }
     }
     let clock = Instant::now();
@@ -288,11 +288,8 @@ fn wait(o: &Options) -> Result<String, String> {
             let mut bytes = Vec::new();
             if f.seek(SeekFrom::Start(offset)).is_ok() && f.read_to_end(&mut bytes).is_ok() && !bytes.is_empty() {
                 // Nothing more comes after an exit, so a last line without its end counts too.
-                let complete = if exited {
-                    Some(bytes.len())
-                } else {
-                    bytes.iter().rposition(|&b| b == b'\n').map(|i| i + 1)
-                };
+                let complete =
+                    if exited { Some(bytes.len()) } else { bytes.iter().rposition(|&b| b == b'\n').map(|i| i + 1) };
                 if let Some(end) = complete {
                     offset += end as u64;
                     let text = String::from_utf8_lossy(&bytes[..end]);
@@ -344,8 +341,22 @@ mod tests {
 
     #[test]
     fn parses_actions() {
-        let o = parse(&args(&["start", "--run-dir", "r", "--exe", "e", "--game-root", "g", "--entry", "x",
-                              "--extra", "--a=1", "--extra", "--b=2"])).unwrap();
+        let o = parse(&args(&[
+            "start",
+            "--run-dir",
+            "r",
+            "--exe",
+            "e",
+            "--game-root",
+            "g",
+            "--entry",
+            "x",
+            "--extra",
+            "--a=1",
+            "--extra",
+            "--b=2",
+        ]))
+        .unwrap();
         assert_eq!(o.extra, ["--a=1", "--b=2"]);
         assert_eq!((o.resolution.as_str(), o.adapter, o.timeout), ("1280x720", -1, 120));
         assert!(parse(&args(&["start", "--run-dir", "r"])).is_err());

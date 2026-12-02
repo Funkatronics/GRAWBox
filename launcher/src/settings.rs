@@ -124,7 +124,12 @@ impl Settings {
             Err(e) => {
                 let bad = path().with_extension("toml.bad");
                 let _ = std::fs::copy(path(), &bad);
-                (Settings::default(), Some(format!("settings.toml could not be read ({e}). Defaults are used; the old file is settings.toml.bad.")))
+                (
+                    Settings::default(),
+                    Some(format!(
+                        "settings.toml could not be read ({e}). Defaults are used; the old file is settings.toml.bad."
+                    )),
+                )
             }
         }
     }
@@ -141,11 +146,7 @@ impl Settings {
             let all = split(keys);
             if all.iter().any(|k| k.eq_ignore_ascii_case("F10")) {
                 let kept: Vec<String> = all.into_iter().filter(|k| !k.eq_ignore_ascii_case("F10")).collect();
-                *keys = if kept.is_empty() {
-                    defaults.get(name).cloned().unwrap_or_default()
-                } else {
-                    kept.join(" ")
-                };
+                *keys = if kept.is_empty() { defaults.get(name).cloned().unwrap_or_default() } else { kept.join(" ") };
             }
         }
         for (name, keys) in defaults {
@@ -235,7 +236,11 @@ impl Settings {
 }
 
 fn number(v: f32, lo: f32, hi: f32, default: f32) -> f32 {
-    if v.is_finite() { v.clamp(lo, hi) } else { default }
+    if v.is_finite() {
+        v.clamp(lo, hi)
+    } else {
+        default
+    }
 }
 
 #[cfg(test)]
@@ -287,9 +292,8 @@ mod tests {
     fn controls_match_the_games() {
         let header = include_str!("../../input/keys.h");
         for (name, _, keys) in CONTROLS {
-            let found = header.lines().any(|l| {
-                l.contains(&format!("{{\"{name}\",")) && l.contains(&format!("\"{keys}\"}}"))
-            });
+            let found =
+                header.lines().any(|l| l.contains(&format!("{{\"{name}\",")) && l.contains(&format!("\"{keys}\"}}")));
             assert!(found, "{name} = {keys} differs from input/keys.h");
         }
     }
