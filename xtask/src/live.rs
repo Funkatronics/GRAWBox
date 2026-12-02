@@ -269,7 +269,9 @@ fn start(o: &Options) -> Result<String, String> {
         let previous = o.run_dir.join("run.previous.log");
         // If the old copy is held open (a viewer), empty the log instead.
         if fs::rename(&log, &previous).is_err() {
-            fs::write(&log, "").map_err(|e| format!("{}: {e}", log.display()))?;
+            if let Err(e) = fs::write(&log, "") {
+                eprintln!("warning: {}: {e}; the run's log may hold an earlier run too", log.display());
+            }
         }
     }
     let cache = match &o.cache_root {
@@ -527,8 +529,12 @@ fn hex_bytes(text: &str) -> Result<Vec<u8>, String> {
     Ok(digits.chunks(2).map(|p| value(p[0]) << 4 | value(p[1])).collect())
 }
 
-/// All of guest memory, for scans; pages that are not readable are skipped.
+/// The end of guest memory (32-bit addresses).
 const GUEST_END: u64 = 0x1_0000_0000;
+
+/// Where scans of all memory stop: 0xC0000000 and 0xE0000000 are views of the same physical
+/// memory as 0xA0000000 (the SDK's memory.cpp), so each value there would show up three times.
+const SCAN_END: u64 = 0xC000_0000;
 
 /// Calls `each` with every readable piece of guest memory in [from, to), in 64 KB reads, and page by
 /// page (4 KB, the smallest the SDK uses) where a 64 KB read fails.
@@ -721,10 +727,10 @@ fn scan(o: &Options) -> Result<String, String> {
     } else {
         // Zero words are most of memory: kept only for a --float near 0, never for a --range.
         let zeros = filter.near.is_some_and(|(v, t)| v.abs() <= t);
-        each_readable(&process, base, 0, GUEST_END, |at, chunk| {
+        each_readable(&process, base, 0, SCAN_END, |at, chunk| {
             for (i, bytes) in chunk.as_chunks::<4>().0.iter().enumerate() {
                 let now = f32::from_be_bytes(*bytes);
-                if (zeros || *bytes != [0; 4]) && filter.keeps(now, None) && (next.is_none() || match chunk.get(4 * i + 4..4 * i + 8) {
+                if (zeros || now != 0.0) && filter.keeps(now, None) && (next.is_none() || match chunk.get(4 * i + 4..4 * i + 8) {
                     // The next float is usually in this piece; read it on its own only at the end.
                     Some(b) => next.is_some_and(|(lo, hi)| (lo..=hi).contains(&f32::from_be_bytes([b[0], b[1], b[2], b[3]]))),
                     None => next_ok((at + 4 * i as u64) as u32),
@@ -800,19 +806,19 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
     if o.within.is_some() || o.compare.is_some() || o.float.is_some() || o.range.is_some() || o.next.is_some() {
         return Err("--word lists words in all memory; it takes no --within, --compare, --float, --range or --next".into());
     }
-    let process = game_memory(&o.run_dir, false)?;
-    let base = guest_base(&o.run_dir)?;
     let (a, b) = range.split_once(':').ok_or("--word is min:max")?;
     let bound = |text: &str| u32::try_from(number(text)?).map_err(|_| format!("--word: {text} is more than 32 bits"));
     let (low, high) = (bound(a)?, bound(b)?);
     if low > high {
         return Err(format!("--word: {a} is more than {b}"));
     }
+    let process = game_memory(&o.run_dir, false)?;
+    let base = guest_base(&o.run_dir)?;
     let mut out = o.out.as_deref()
         .map(|path| fs::File::create(format!("{path}.part")).map(std::io::BufWriter::new).map_err(|e| format!("{path}.part: {e}")))
         .transpose()?;
     let (mut count, mut shown, mut error) = (0u64, Vec::new(), None);
-    each_readable(&process, base, 0, GUEST_END, |at, chunk| {
+    each_readable(&process, base, 0, SCAN_END, |at, chunk| {
         for (i, bytes) in chunk.as_chunks::<4>().0.iter().enumerate() {
             let word = u32::from_be_bytes(*bytes);
             if (low..=high).contains(&word) {
@@ -939,6 +945,9 @@ fn states(o: &Options) -> Result<String, String> {
             lines.push(format!("0x{:08X} {} {}", s.address, if s.entered { "entered" } else { "-      " }, s.name));
         }
     }
+    if lines.is_empty() {
+        return Err("no script states found (none loaded yet, or none matching --pattern)".into());
+    }
     Ok(lines.join("\n"))
 }
 
@@ -953,7 +962,13 @@ struct StateWait {
 }
 
 impl StateWait {
-    /// The state entered, and whether it was before the wait, or None to keep waiting.
+    /// The blocks seen so far, to read between full scans.
+    fn addresses(&self) -> Vec<u32> {
+        self.seen.as_ref().map(|s| s.keys().copied().collect()).unwrap_or_default()
+    }
+
+    /// The state entered, and whether it was before the wait, or None to keep waiting. `found` is
+    /// a full scan's blocks, or a re-read of those already seen.
     fn scan(&mut self, found: &[ScriptState]) -> Option<(String, bool)> {
         let Some(seen) = &mut self.seen else {
             let mut copies: HashMap<&str, (usize, usize)> = HashMap::new(); // name -> (copies, entered)
@@ -1006,25 +1021,24 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
     // first scan never saw a state that `states` showed as entered (why is not known).
     const RESCAN: Duration = Duration::from_secs(3);
     let mut tracker = StateWait::default();
-    let mut waiting: Vec<ScriptState> = Vec::new();
-    let mut scanned: Option<Instant> = None;
+    let mut scanned: Option<Instant> = None; // when the last full scan ended
     loop {
-        if scanned.is_none_or(|t| t.elapsed() >= RESCAN) {
-            let found: Vec<ScriptState> =
-                script_states(&process, base).into_iter().filter(|s| pattern.is_match(&s.name)).collect();
+        let found: Vec<ScriptState> = if scanned.is_none_or(|t| t.elapsed() >= RESCAN) {
+            let found = script_states(&process, base).into_iter().filter(|s| pattern.is_match(&s.name)).collect();
             scanned = Some(Instant::now());
-            if let Some((name, already)) = tracker.scan(&found) {
-                // Entered before the wait, or what is left of an earlier load: memory can't tell.
-                let already = if already { " (already: before the wait, or an earlier load's copy)" } else { "" };
-                return Ok(format!("{:.1} s: {name}{already}", clock.elapsed().as_secs_f64()));
-            }
-            waiting = found.into_iter().filter(|s| !s.entered).collect();
-        }
-        for s in &waiting {
-            let text = trace_text(&process, base, s.address as u64);
-            if let Some((name, true)) = state_name(&text).filter(|(n, _)| pattern.is_match(n)) {
-                return Ok(format!("{:.1} s: {name}", clock.elapsed().as_secs_f64()));
-            }
+            found
+        } else {
+            // Between scans, every block seen so far, entered or not: one loaded again in the
+            // same place shows as not entered, then entered, and the tracker counts that.
+            tracker.addresses().into_iter().filter_map(|address| {
+                let (name, entered) = state_name(&trace_text(&process, base, address as u64))?;
+                pattern.is_match(&name).then_some(ScriptState { address, name, entered })
+            }).collect()
+        };
+        if let Some((name, already)) = tracker.scan(&found) {
+            // Entered before the wait, or what is left of an earlier load: memory can't tell.
+            let already = if already { " (already: before the wait, or an earlier load's copy)" } else { "" };
+            return Ok(format!("{:.1} s: {name}{already}", clock.elapsed().as_secs_f64()));
         }
         if !game.running() {
             return Err("the game exited while waiting".into());
@@ -1085,7 +1099,7 @@ mod tests {
         assert_eq!(state_name(&loaded), Some(("[Script_A][State_1]".into(), false)));
         assert_eq!(state_name(b"\x01\x02\x03\x04"), None);
         assert_eq!(state_name(b"[only one]"), None);
-        // A one-letter script name: its stored form starts with '[' too, and must not read as entered.
+        // A one-letter script name: the stored form must still read as not entered.
         let short = b"[A][Go] x\0\0\0";
         let stored: Vec<u8> = short.chunks(4).flat_map(|c| c.iter().rev().copied()).collect();
         assert_eq!(state_name(short), Some(("[A][Go]".into(), true)));
