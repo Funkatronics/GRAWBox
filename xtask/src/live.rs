@@ -535,7 +535,20 @@ fn each_readable(process: &Process, base: u64, from: u64, to: u64, mut each: imp
     const PAGE: u64 = 0x1000;
     let mut chunk = vec![0u8; CHUNK as usize];
     let mut at = from;
+    // Unmapped or unreadable regions (most of the 4 GB) are skipped whole; a region is looked up
+    // once, not for each chunk in it.
+    let mut known_until = 0u64; // guest address up to which the current region is readable
     while at < to {
+        if at >= known_until {
+            match process.region(base + at) {
+                Some((end, false)) => {
+                    at = end.saturating_sub(base).max(at + PAGE) & !(PAGE - 1);
+                    continue;
+                }
+                Some((end, true)) => known_until = end.saturating_sub(base).max(at + PAGE),
+                None => known_until = at + CHUNK,
+            }
+        }
         let size = CHUNK.min(to - at) as usize;
         if process.read(base + at, &mut chunk[..size]) {
             each(at, &chunk[..size]);
@@ -562,6 +575,7 @@ struct Filter {
 
 impl Filter {
     fn keeps(&self, now: f32, before: Option<f32>) -> bool {
+        // Only finite values are kept: a value that turned NaN or infinite is not "changed".
         if !now.is_finite() {
             return false;
         }
@@ -630,8 +644,6 @@ fn scan(o: &Options) -> Result<String, String> {
     if o.float.is_some_and(|v| !finite(v)) || o.tolerance.is_some_and(|t| !finite(t) || t < 0.0) {
         return Err("--float and --tolerance take finite numbers (--tolerance not below 0)".into());
     }
-    let process = game_memory(&o.run_dir, false)?;
-    let base = guest_base(&o.run_dir)?;
     let pair = |name: &str, r: &str| {
         let (a, b) = r.split_once(':').ok_or(format!("{name} is min:max"))?;
         let (a, b): (f32, f32) = (a.parse().map_err(|_| format!("{name} is min:max"))?, b.parse().map_err(|_| format!("{name} is min:max"))?);
@@ -646,10 +658,6 @@ fn scan(o: &Options) -> Result<String, String> {
     let range = o.range.as_deref().map(|r| pair("--range", r)).transpose()?;
     // --next: the float after the hit (the next field, as y after x) must be in that range too.
     let next = o.next.as_deref().map(|r| pair("--next", r)).transpose()?;
-    let next_ok = |address: u32| {
-        let mut bytes = [0u8; 4];
-        next.is_none_or(|(a, b)| process.read(base + address as u64 + 4, &mut bytes) && (a..=b).contains(&f32::from_be_bytes(bytes)))
-    };
     let filter = Filter {
         near: o.float.map(|v| (v as f32, o.tolerance.unwrap_or(0.01) as f32)),
         range,
@@ -663,6 +671,13 @@ fn scan(o: &Options) -> Result<String, String> {
     if o.within.is_none() && filter.near.is_none() && filter.range.is_none() {
         return Err("a scan of all memory needs --float or --range".into());
     }
+    // The game is opened only once the options are known to be right.
+    let process = game_memory(&o.run_dir, false)?;
+    let base = guest_base(&o.run_dir)?;
+    let next_ok = |address: u32| {
+        let mut bytes = [0u8; 4];
+        next.is_none_or(|(a, b)| process.read(base + address as u64 + 4, &mut bytes) && (a..=b).contains(&f32::from_be_bytes(bytes)))
+    };
     // Read before the file is made, as --within and --out may name the same file.
     let earlier = o.within.as_deref().map(HitReader::open).transpose()?;
     let save = o.out.clone().unwrap_or_else(|| o.run_dir.join("scan.bin").display().to_string());
@@ -768,7 +783,10 @@ impl Hits {
             let _ = fs::remove_file(&part);
             return Err(e);
         }
-        fs::rename(&part, &self.path).map_err(|e| format!("{}: {e}", self.path))?;
+        if let Err(e) = fs::rename(&part, &self.path) {
+            let _ = fs::remove_file(&part);
+            return Err(format!("{}: {e}", self.path));
+        }
         Ok((self.count, self.shown))
     }
 }
@@ -937,16 +955,18 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
     const RESCAN: Duration = Duration::from_secs(3);
     let mut watched: Vec<ScriptState> = Vec::new();
     let mut scanned: Option<Instant> = None;
-    let mut first = true;
+    // Blocks seen not yet entered: one entered later is new; one entered when first seen ran before.
+    let mut seen_waiting: std::collections::HashSet<u32> = std::collections::HashSet::new();
     loop {
         if scanned.is_none_or(|t| t.elapsed() >= RESCAN) {
             watched = script_states(&process, base).into_iter().filter(|s| pattern.is_match(&s.name)).collect();
             scanned = Some(Instant::now());
             if let Some(s) = watched.iter().find(|s| s.entered) {
-                let already = if first { " (already)" } else { "" };
+                let ran_before = !seen_waiting.contains(&s.address);
+                let already = if ran_before { " (already)" } else { "" };
                 return Ok(format!("{:.1} s: {}{already}", clock.elapsed().as_secs_f64(), s.name));
             }
-            first = false;
+            seen_waiting.extend(watched.iter().map(|s| s.address));
         }
         for s in &watched {
             let text = trace_text(&process, base, s.address as u64);
