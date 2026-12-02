@@ -15,7 +15,7 @@ Refuse commits that would publish game files, generated code, secrets or persona
 
 Private words (names, host names) go one per line in .git/private-words, and phrases a commit message must not carry
 (attribution lines) one per line in .git/blocked-attribution. Git never tracks either file; both must exist.
-Rust files must also be formatted as `cargo fmt` leaves them.
+Rust files must also be formatted as `cargo fmt` leaves them; use the latest stable rustfmt, as CI does.
 ";
 
 const MAX_BYTES: usize = 512 * 1024;
