@@ -2,6 +2,7 @@
 //! repeat. Presses go through the autopilot driver's live file, so they happen when sent, not on a
 //! clock. Captures and logs hold game content: use an untracked run folder.
 
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -219,7 +220,7 @@ fn game_memory(run_dir: &Path, write: bool) -> Result<Process, String> {
     match Process::open_memory(id, write) {
         Some(p) if p.running() && p.start_time() == started && started.is_some() => Ok(p),
         Some(_) => Err("the game is no longer running".into()),
-        None => Err("the game's memory cannot be opened".into()),
+        None => Err("the game's memory cannot be opened (it may have just exited)".into()),
     }
 }
 
@@ -806,7 +807,7 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
         return Err(format!("--word: {a} is more than {b}"));
     }
     let mut out = o.out.as_deref()
-        .map(|path| fs::File::create(path).map(std::io::BufWriter::new).map_err(|e| format!("{path}: {e}")))
+        .map(|path| fs::File::create(format!("{path}.part")).map(std::io::BufWriter::new).map_err(|e| format!("{path}.part: {e}")))
         .transpose()?;
     let (mut count, mut shown, mut error) = (0u64, Vec::new(), None);
     each_readable(&process, base, 0, GUEST_END, |at, chunk| {
@@ -834,8 +835,15 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
         if let Err(e) = result {
             // A list cut short must not pass for a whole one.
             drop(file);
-            let _ = fs::remove_file(o.out.as_deref().unwrap_or_default());
+            let _ = fs::remove_file(format!("{}.part", o.out.as_deref().unwrap_or_default()));
             return Err(format!("--out: {e}"));
+        }
+        drop(file); // closed before the rename, which Windows refuses on an open file
+        // Only a whole list takes the name: an earlier one there stays if this fails.
+        let path = o.out.as_deref().unwrap_or_default();
+        if let Err(e) = fs::rename(format!("{path}.part"), path) {
+            let _ = fs::remove_file(format!("{path}.part"));
+            return Err(format!("{path}: {e}"));
         }
     }
     Ok(format!("{count} words\n{}", shown.join("\n")))
@@ -849,9 +857,9 @@ const SCRIPT_RANGE: (u64, u64) = (0x4000_0000, 0x5000_0000);
 /// stores words) is matched too in case a block keeps it.
 const TRACE_OP: [u8; 4] = [0xE0, 0x0D, 0x0F, 0x1C];
 
-/// A script block and whether it has run: the engine converts a block's operands to big-endian the
-/// first time it runs it, so its trace text reads "[Script][State] ..." from then on and has each
-/// 4 bytes reversed before.
+/// A script block and whether it has run. So far as seen in training, the engine converts a
+/// block's operands to big-endian the first time it runs it, so its trace text reads
+/// "[Script][State] ..." from then on and has each 4 bytes reversed before.
 #[derive(Debug, PartialEq)]
 pub struct ScriptState {
     pub address: u32,
@@ -932,6 +940,47 @@ fn states(o: &Options) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
+/// What `wait --state` makes of its scans. Freed memory can still hold an old load's blocks, already
+/// entered, beside the live ones, so a block counts only as it changes: one seen not entered that
+/// turns entered, or one that first shows up entered after the first scan (it loaded and ran during
+/// the wait). Before anything, a state whose every copy is entered ran before the wait.
+#[derive(Default)]
+struct StateWait {
+    /// Each block seen and whether it was entered then; None before the first scan.
+    seen: Option<HashMap<u32, bool>>,
+}
+
+impl StateWait {
+    /// The state entered, and whether it was before the wait, or None to keep waiting.
+    fn scan(&mut self, found: &[ScriptState]) -> Option<(String, bool)> {
+        let Some(seen) = &mut self.seen else {
+            let mut copies: HashMap<&str, (usize, usize)> = HashMap::new(); // name -> (copies, entered)
+            for s in found {
+                let c = copies.entry(&s.name).or_default();
+                c.0 += 1;
+                c.1 += s.entered as usize;
+            }
+            let mut done: Vec<&str> = copies.iter().filter(|(_, c)| c.0 == c.1).map(|(n, _)| *n).collect();
+            done.sort_unstable();
+            if let Some(name) = done.first() {
+                return Some((name.to_string(), true));
+            }
+            self.seen = Some(found.iter().map(|s| (s.address, s.entered)).collect());
+            return None;
+        };
+        for s in found {
+            match seen.get(&s.address) {
+                Some(true) => {}                                      // entered before the wait
+                Some(false) | None if s.entered => return Some((s.name.clone(), false)),
+                _ => {
+                    seen.insert(s.address, false);
+                }
+            }
+        }
+        None
+    }
+}
+
 /// Until a script state matching the pattern has been entered (at once if one already was).
 fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
     let pattern = Pattern::new(pattern).map_err(|e| format!("bad --state: {e}"))?;
@@ -949,26 +998,25 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
             Err(_) => return Err("the game exited while waiting".into()),
         }
     };
-    // The matching blocks are read every 100 ms, and memory is scanned again every few seconds:
+    // The blocks waited on are read every 100 ms, and memory is scanned again every few seconds:
     // scripts load with their mission, and in one fresh run polling only the blocks found by the
     // first scan never saw a state that `states` showed as entered (why is not known).
     const RESCAN: Duration = Duration::from_secs(3);
-    let mut watched: Vec<ScriptState> = Vec::new();
+    let mut tracker = StateWait::default();
+    let mut waiting: Vec<ScriptState> = Vec::new();
     let mut scanned: Option<Instant> = None;
-    // Blocks seen not yet entered: one entered later is new; one entered when first seen ran before.
-    let mut seen_waiting: std::collections::HashSet<u32> = std::collections::HashSet::new();
     loop {
         if scanned.is_none_or(|t| t.elapsed() >= RESCAN) {
-            watched = script_states(&process, base).into_iter().filter(|s| pattern.is_match(&s.name)).collect();
+            let found: Vec<ScriptState> =
+                script_states(&process, base).into_iter().filter(|s| pattern.is_match(&s.name)).collect();
             scanned = Some(Instant::now());
-            if let Some(s) = watched.iter().find(|s| s.entered) {
-                let ran_before = !seen_waiting.contains(&s.address);
-                let already = if ran_before { " (already)" } else { "" };
-                return Ok(format!("{:.1} s: {}{already}", clock.elapsed().as_secs_f64(), s.name));
+            if let Some((name, already)) = tracker.scan(&found) {
+                let already = if already { " (already)" } else { "" };
+                return Ok(format!("{:.1} s: {name}{already}", clock.elapsed().as_secs_f64()));
             }
-            seen_waiting.extend(watched.iter().map(|s| s.address));
+            waiting = found.into_iter().filter(|s| !s.entered).collect();
         }
-        for s in &watched {
+        for s in &waiting {
             let text = trace_text(&process, base, s.address as u64);
             if let Some((name, true)) = state_name(&text).filter(|(n, _)| pattern.is_match(n)) {
                 return Ok(format!("{:.1} s: {name}", clock.elapsed().as_secs_f64()));
@@ -978,7 +1026,7 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
             return Err("the game exited while waiting".into());
         }
         if clock.elapsed() >= Duration::from_secs(o.timeout) {
-            return Err(if watched.is_empty() {
+            return Err(if tracker.seen.as_ref().is_none_or(|s| s.is_empty()) {
                 format!("no state matched in {} s", o.timeout)
             } else {
                 format!("not entered in {} s", o.timeout)
@@ -1047,6 +1095,23 @@ mod tests {
         assert!(hex_bytes("0é0").is_err()); // even length, so the hex-digit check is what refuses it
         assert!(hex_bytes("ABC").is_err());
         assert!(hex_bytes("").is_err());
+    }
+
+    #[test]
+    fn waits_only_for_changes() {
+        let at = |address: u32, name: &str, entered: bool| ScriptState { address, name: name.into(), entered };
+        // Every copy entered at the start: ran before.
+        let mut w = StateWait::default();
+        assert_eq!(w.scan(&[at(1, "[S][A]", true)]), Some(("[S][A]".into(), true)));
+        // An entered stale copy beside a live one not entered: keep waiting, then the live one turns.
+        let mut w = StateWait::default();
+        assert_eq!(w.scan(&[at(1, "[S][A]", true), at(2, "[S][A]", false)]), None);
+        assert_eq!(w.scan(&[at(1, "[S][A]", true), at(2, "[S][A]", false)]), None);
+        assert_eq!(w.scan(&[at(1, "[S][A]", true), at(2, "[S][A]", true)]), Some(("[S][A]".into(), false)));
+        // Not loaded at first; loaded and run between two scans: entered during the wait.
+        let mut w = StateWait::default();
+        assert_eq!(w.scan(&[]), None);
+        assert_eq!(w.scan(&[at(5, "[S][B]", true)]), Some(("[S][B]".into(), false)));
     }
 
     #[test]
