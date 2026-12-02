@@ -51,7 +51,7 @@ pub fn strings_main(arguments: &[String]) -> i32 {
         let image = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
         for (offset, text) in strings(&image, min) {
             if pattern.as_ref().is_none_or(|p| p.is_match(&text)) {
-                println!("{:08X} {text}", base + offset as u64);
+                println!("0x{:08X} {text}", base + offset as u64);
             }
         }
         Ok(())

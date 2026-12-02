@@ -24,7 +24,8 @@ Run a game build step by step: start it, look at a capture, send a press, repeat
                           (--length up to 0x10000, or 0x10000000 with --out)
     cargo xtask live poke --run-dir <folder> --address <guest address> --bytes <hex>
     cargo xtask live scan --run-dir <folder> [--float <value> [--tolerance 0.01]] [--range min:max (not 0)]
-                          [--within <earlier scan> [--compare less|greater|same|changed]] [--out <file>]
+                          [--next min:max] [--within <earlier scan> [--compare less|greater|same|changed]]
+                          [--out <file>]   --next: the float after each hit must be in that range
     cargo xtask live scan --run-dir <folder> --word min:max [--out <file>]   words in that range
     cargo xtask live states --run-dir <folder> [--pattern <regex>]   script states, entered or not
     cargo xtask live stop --run-dir <folder>
@@ -67,6 +68,7 @@ struct Options {
     range: Option<String>,
     compare: Option<String>,
     word: Option<String>,
+    next: Option<String>,
     state: Option<String>,
 }
 
@@ -79,7 +81,7 @@ fn allowed(action: &str) -> &'static [&'static str] {
         "wait" => &["--pattern", "--min-draws", "--state", "--timeout"],
         "peek" => &["--address", "--length", "--out"],
         "poke" => &["--address", "--bytes"],
-        "scan" => &["--float", "--tolerance", "--range", "--within", "--compare", "--word", "--out"],
+        "scan" => &["--float", "--tolerance", "--range", "--next", "--within", "--compare", "--word", "--out"],
         "states" => &["--pattern"],
         _ => &[],
     }
@@ -123,6 +125,7 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
             "--range" => o.range = Some(value()?),
             "--compare" => o.compare = Some(value()?),
             "--word" => o.word = Some(value()?),
+            "--next" => o.next = Some(value()?),
             "--state" => o.state = Some(value()?),
             _ if o.action.is_empty() && !a.starts_with('-') => o.action = a.clone(),
             _ => return Err(format!("unknown argument {a}")),
@@ -427,9 +430,9 @@ pub fn number(text: &str) -> Result<u64, String> {
 
 /// The game's memory and the guest address asked for, checked to leave `length` bytes before the
 /// end of guest memory.
-fn memory(o: &Options, length: u64) -> Result<(Process, u64, u64), String> {
+fn memory(o: &Options, length: u64, write: bool) -> Result<(Process, u64, u64), String> {
     let (id, _) = game(&o.run_dir)?;
-    let process = Process::open_memory(id).ok_or("the game's memory cannot be opened")?;
+    let process = Process::open_memory(id, write).ok_or("the game's memory cannot be opened")?;
     let address = number(o.address.as_deref().unwrap_or_default())?;
     if address.checked_add(length).is_none_or(|end| end > GUEST_END) {
         return Err("past the end of guest memory (32-bit addresses)".into());
@@ -446,7 +449,7 @@ fn peek(o: &Options) -> Result<String, String> {
     if length > most {
         return Err(format!("--length is at most 0x{most:X}{}", if o.out.is_some() { "" } else { " without --out" }));
     }
-    let (process, base, address) = memory(o, length)?;
+    let (process, base, address) = memory(o, length, false)?;
     let length = length as usize;
     let mut bytes = vec![0u8; length];
     let mut unreadable = 0;
@@ -468,7 +471,7 @@ fn peek(o: &Options) -> Result<String, String> {
     }
     let mut text = String::new();
     for (i, row) in bytes.chunks(16).enumerate() {
-        text += &format!("{:08X}:", address as usize + i * 16);
+        text += &format!("0x{:08X}:", address as usize + i * 16);
         for b in row {
             text += &format!(" {b:02X}");
         }
@@ -480,7 +483,7 @@ fn peek(o: &Options) -> Result<String, String> {
 /// Writes hex bytes (big-endian, as the guest stores them) at a guest address.
 fn poke(o: &Options) -> Result<String, String> {
     let data = hex_bytes(o.bytes.as_deref().unwrap_or_default())?;
-    let (process, base, address) = memory(o, data.len() as u64)?;
+    let (process, base, address) = memory(o, data.len() as u64, true)?;
     if !process.write(base + address, &data) {
         return Err("the game's memory could not be written there".into());
     }
@@ -550,9 +553,13 @@ impl Filter {
     }
 }
 
-/// A scan's hits as (guest address, value) pairs, 8 bytes each.
+/// What a file of scan hits starts with, so another file is not read as one.
+const HITS_MAGIC: &[u8; 8] = b"GRAWHIT1";
+
+/// A scan's hits as (guest address, value) pairs, 8 bytes each, after HITS_MAGIC.
 fn read_hits(path: &str) -> Result<Vec<(u32, f32)>, String> {
     let bytes = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let bytes = bytes.strip_prefix(HITS_MAGIC).ok_or(format!("{path} is not a file of scan hits"))?;
     Ok(bytes.as_chunks::<8>().0.iter().map(|c| {
         (u32::from_le_bytes([c[0], c[1], c[2], c[3]]), f32::from_le_bytes([c[4], c[5], c[6], c[7]]))
     }).collect())
@@ -565,12 +572,19 @@ fn scan(o: &Options) -> Result<String, String> {
         return find_words(o, range);
     }
     let (id, _) = game(&o.run_dir)?;
-    let process = Process::open_memory(id).ok_or("the game's memory cannot be opened")?;
+    let process = Process::open_memory(id, false).ok_or("the game's memory cannot be opened")?;
     let base = guest_base(&o.run_dir)?;
-    let range = o.range.as_deref().map(|r| {
-        let (a, b) = r.split_once(':').ok_or("--range is min:max")?;
-        Ok::<_, String>((a.parse().map_err(|_| "--range is min:max")?, b.parse().map_err(|_| "--range is min:max")?))
-    }).transpose()?;
+    let pair = |name: &str, r: &str| {
+        let (a, b) = r.split_once(':').ok_or(format!("{name} is min:max"))?;
+        Ok::<(f32, f32), String>((a.parse().map_err(|_| format!("{name} is min:max"))?, b.parse().map_err(|_| format!("{name} is min:max"))?))
+    };
+    let range = o.range.as_deref().map(|r| pair("--range", r)).transpose()?;
+    // --next: the float after the hit (the next field, as y after x) must be in that range too.
+    let next = o.next.as_deref().map(|r| pair("--next", r)).transpose()?;
+    let next_ok = |address: u32| {
+        let mut bytes = [0u8; 4];
+        next.is_none_or(|(a, b)| process.read(base + address as u64 + 4, &mut bytes) && (a..=b).contains(&f32::from_be_bytes(bytes)))
+    };
     let filter = Filter {
         near: o.float.map(|v| (v as f32, o.tolerance.unwrap_or(0.01) as f32)),
         range,
@@ -593,7 +607,7 @@ fn scan(o: &Options) -> Result<String, String> {
             let mut bytes = [0u8; 4];
             if process.read(base + address as u64, &mut bytes) {
                 let now = f32::from_be_bytes(bytes);
-                if filter.keeps(now, Some(before)) {
+                if filter.keeps(now, Some(before)) && next_ok(address) {
                     hits.add(address, now);
                 }
             }
@@ -604,7 +618,7 @@ fn scan(o: &Options) -> Result<String, String> {
         each_readable(&process, base, 0, GUEST_END, |at, chunk| {
             for (i, bytes) in chunk.as_chunks::<4>().0.iter().enumerate() {
                 let now = f32::from_be_bytes(*bytes);
-                if (zeros || *bytes != [0; 4]) && filter.keeps(now, None) {
+                if (zeros || *bytes != [0; 4]) && filter.keeps(now, None) && next_ok((at + 4 * i as u64) as u32) {
                     hits.add((at + 4 * i as u64) as u32, now);
                 }
             }
@@ -627,12 +641,14 @@ struct Hits {
 impl Hits {
     fn create(path: &str) -> Result<Hits, String> {
         let file = fs::File::create(path).map_err(|e| format!("{path}: {e}"))?;
-        Ok(Hits { file: std::io::BufWriter::new(file), path: path.into(), count: 0, shown: String::new(), error: None })
+        let mut file = std::io::BufWriter::new(file);
+        file.write_all(HITS_MAGIC).map_err(|e| format!("{path}: {e}"))?;
+        Ok(Hits { file, path: path.into(), count: 0, shown: String::new(), error: None })
     }
 
     fn add(&mut self, address: u32, value: f32) {
         if self.count < 30 {
-            self.shown += &format!("\n{address:08X} {value}");
+            self.shown += &format!("\n0x{address:08X} {value}");
         }
         self.count += 1;
         let mut record = [0u8; 8];
@@ -661,7 +677,7 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
         return Err("--word lists words in all memory; it takes no --within, --compare, --float or --range".into());
     }
     let (id, _) = game(&o.run_dir)?;
-    let process = Process::open_memory(id).ok_or("the game's memory cannot be opened")?;
+    let process = Process::open_memory(id, false).ok_or("the game's memory cannot be opened")?;
     let base = guest_base(&o.run_dir)?;
     let (a, b) = range.split_once(':').ok_or("--word is min:max")?;
     let bound = |text: &str| u32::try_from(number(text)?).map_err(|_| format!("--word: {text} is more than 32 bits"));
@@ -674,7 +690,7 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
         for (i, bytes) in chunk.as_chunks::<4>().0.iter().enumerate() {
             let word = u32::from_be_bytes(*bytes);
             if (low..=high).contains(&word) {
-                let line = format!("{:08X} -> {word:08X}", at + 4 * i as u64);
+                let line = format!("0x{:08X} -> 0x{word:08X}", at + 4 * i as u64);
                 if let Some(file) = out.as_mut() {
                     if let Err(e) = writeln!(file, "{line}") {
                         error.get_or_insert(e.to_string());
@@ -715,21 +731,22 @@ pub struct ScriptState {
 
 /// The name in a block's trace text: "[Script][State]", from either byte order.
 fn state_name(text: &[u8]) -> Option<(String, bool)> {
-    let readable = |b: &[u8]| b.starts_with(b"[") && b.iter().take(4).all(|c| c.is_ascii_graphic());
-    let (bytes, entered) = if text.starts_with(b"[") {
-        (text.to_vec(), true)
-    } else if text.get(3) == Some(&b'[') {
-        (text.chunks(4).flat_map(|c| c.iter().rev().copied()).collect(), false)
-    } else {
-        return None;
+    // "[Script][State]": both names non-empty, letters, digits and underscores only.
+    let parse = |bytes: &[u8]| {
+        let word = |b: &[u8]| !b.is_empty() && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_');
+        let rest = bytes.strip_prefix(b"[")?;
+        let first = rest.iter().position(|&c| c == b']')?;
+        let rest2 = rest[first + 1..].strip_prefix(b"[")?;
+        let second = rest2.iter().position(|&c| c == b']')?;
+        (word(&rest[..first]) && word(&rest2[..second])).then(|| String::from_utf8_lossy(&bytes[..first + second + 4]).into_owned())
     };
-    if !readable(&bytes) {
-        return None;
+    // Read both ways: as converted (entered) and with each 4 bytes reversed (not yet run).
+    let reversed: Vec<u8> = text.chunks(4).flat_map(|c| c.iter().rev().copied()).collect();
+    match (parse(text), parse(&reversed)) {
+        (Some(name), None) => Some((name, true)),
+        (None, Some(name)) => Some((name, false)),
+        _ => None,
     }
-    let end = bytes.windows(2).position(|w| w == b"][")?;
-    let close = bytes[end + 2..].iter().position(|&c| c == b']')? + end + 2;
-    let name = &bytes[..=close];
-    name.iter().all(|c| c.is_ascii_graphic()).then(|| (String::from_utf8_lossy(name).into_owned(), entered))
 }
 
 /// Bytes of trace text read for a state's name, by both `states` and `wait --state`.
@@ -774,13 +791,13 @@ pub fn script_states(process: &Process, base: u64) -> Vec<ScriptState> {
 /// The script states in the game's memory, entered or not.
 fn states(o: &Options) -> Result<String, String> {
     let (id, _) = game(&o.run_dir)?;
-    let process = Process::open_memory(id).ok_or("the game's memory cannot be opened")?;
+    let process = Process::open_memory(id, false).ok_or("the game's memory cannot be opened")?;
     let base = guest_base(&o.run_dir)?;
     let pattern = o.pattern.as_deref().map(Pattern::new).transpose().map_err(|e| format!("bad --pattern: {e}"))?;
     let mut lines = Vec::new();
     for s in script_states(&process, base) {
         if pattern.as_ref().is_none_or(|p| p.is_match(&s.name)) {
-            lines.push(format!("{:08X} {} {}", s.address, if s.entered { "entered" } else { "-      " }, s.name));
+            lines.push(format!("0x{:08X} {} {}", s.address, if s.entered { "entered" } else { "-      " }, s.name));
         }
     }
     Ok(lines.join("\n"))
@@ -790,7 +807,7 @@ fn states(o: &Options) -> Result<String, String> {
 fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
     let (id, game) = game(&o.run_dir)?;
     let pattern = Pattern::new(pattern).map_err(|e| format!("bad --state: {e}"))?;
-    let process = Process::open_memory(id).ok_or("the game's memory cannot be opened")?;
+    let process = Process::open_memory(id, false).ok_or("the game's memory cannot be opened")?;
     let clock = Instant::now();
     // Straight after start the log may not have the guest memory line yet.
     let base = loop {
@@ -885,13 +902,18 @@ mod tests {
         assert_eq!(state_name(&loaded), Some(("[Script_A][State_1]".into(), false)));
         assert_eq!(state_name(b"\x01\x02\x03\x04"), None);
         assert_eq!(state_name(b"[only one]"), None);
+        // A one-letter script name: its stored form starts with '[' too, and must not read as entered.
+        let short = b"[A][Go] x\0\0\0";
+        let stored: Vec<u8> = short.chunks(4).flat_map(|c| c.iter().rev().copied()).collect();
+        assert_eq!(state_name(short), Some(("[A][Go]".into(), true)));
+        assert_eq!(state_name(&stored), Some(("[A][Go]".into(), false)));
     }
 
     #[test]
     fn reads_hex_bytes() {
         assert_eq!(hex_bytes("0A1b 2c"), Ok(vec![0x0A, 0x1B, 0x2C]));
         assert!(hex_bytes("+F").is_err());
-        assert!(hex_bytes("é0").is_err());
+        assert!(hex_bytes("0é0").is_err()); // even length, so the hex-digit check is what refuses it
         assert!(hex_bytes("ABC").is_err());
         assert!(hex_bytes("").is_err());
     }
