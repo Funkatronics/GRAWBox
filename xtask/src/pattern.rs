@@ -183,8 +183,22 @@ impl Pattern {
     /// Whether the pattern matches anywhere in the line.
     pub fn is_match(&self, line: &str) -> bool {
         let text: Vec<char> = line.chars().collect();
-        let m = Matcher { text: &text };
-        (0..=text.len()).any(|start| m.node(&self.0, start, &|_| true))
+        // The matcher recurses a few frames for each character a repeat takes, so a long log line
+        // would overflow the main thread's 1 MB stack (debug builds, which cargo xtask runs, use
+        // about 2 KB a character). It runs on a thread with room for the whole line; the stack is
+        // reserved, not used, until needed.
+        let stack = (1 << 20) + text.len() * (16 << 10);
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(stack)
+                .spawn_scoped(scope, || {
+                    let m = Matcher { text: &text };
+                    (0..=text.len()).any(|start| m.node(&self.0, start, &|_| true))
+                })
+                .expect("a thread for the pattern")
+                .join()
+                .expect("the pattern thread")
+        })
     }
 }
 
@@ -254,6 +268,16 @@ mod tests {
         assert!(m(r"\(1\)", "f(1)"));
         assert!(m("[-.]", "x-y"));
         assert!(m(r"\w+\s\S", "word x"));
+    }
+
+    #[test]
+    fn long_lines() {
+        // Log lines run past 500 characters; these overflowed a 1 MB stack at 533 and 1000.
+        let line = "a".repeat(3000);
+        for pattern in ["a.*b", "(.)*b", "(?:a|c)+b"] {
+            assert!(!m(pattern, &line), "{pattern}");
+        }
+        assert!(m("^(?:a|c)+$", &line));
     }
 
     #[test]
