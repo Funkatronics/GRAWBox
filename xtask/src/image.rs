@@ -33,6 +33,10 @@ pub fn strings(image: &[u8], min: usize) -> Vec<(usize, String)> {
 }
 
 pub fn strings_main(arguments: &[String]) -> i32 {
+    if arguments.iter().any(|a| a == "-h" || a == "--help") {
+        print!("{STRINGS_USAGE}");
+        return 0;
+    }
     let run = || -> Result<(), String> {
         let mut path = None;
         let (mut base, mut min, mut pattern) = (0x8200_0000u64, 5usize, None);
@@ -56,14 +60,10 @@ pub fn strings_main(arguments: &[String]) -> i32 {
         }
         Ok(())
     };
-    finish(run(), STRINGS_USAGE, arguments)
+    finish(run(), STRINGS_USAGE)
 }
 
-fn finish(result: Result<(), String>, usage: &str, arguments: &[String]) -> i32 {
-    if arguments.iter().any(|a| a == "-h" || a == "--help") {
-        print!("{usage}");
-        return 0;
-    }
+fn finish(result: Result<(), String>, usage: &str) -> i32 {
     match result {
         Ok(()) => 0,
         Err(e) => {

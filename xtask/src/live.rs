@@ -618,7 +618,11 @@ fn scan(o: &Options) -> Result<String, String> {
         each_readable(&process, base, 0, GUEST_END, |at, chunk| {
             for (i, bytes) in chunk.as_chunks::<4>().0.iter().enumerate() {
                 let now = f32::from_be_bytes(*bytes);
-                if (zeros || *bytes != [0; 4]) && filter.keeps(now, None) && next_ok((at + 4 * i as u64) as u32) {
+                if (zeros || *bytes != [0; 4]) && filter.keeps(now, None) && (next.is_none() || match chunk.get(4 * i + 4..4 * i + 8) {
+                    // The next float is usually in this piece; read it on its own only at the end.
+                    Some(b) => next.is_some_and(|(lo, hi)| (lo..=hi).contains(&f32::from_be_bytes([b[0], b[1], b[2], b[3]]))),
+                    None => next_ok((at + 4 * i as u64) as u32),
+                }) {
                     hits.add((at + 4 * i as u64) as u32, now);
                 }
             }
@@ -673,8 +677,8 @@ impl Hits {
 /// Big-endian words between two values (pointers into an object, usually) in all guest memory, as
 /// "address -> word" lines; all of them go to --out if given. Not a float scan: no --within.
 fn find_words(o: &Options, range: &str) -> Result<String, String> {
-    if o.within.is_some() || o.compare.is_some() || o.float.is_some() || o.range.is_some() {
-        return Err("--word lists words in all memory; it takes no --within, --compare, --float or --range".into());
+    if o.within.is_some() || o.compare.is_some() || o.float.is_some() || o.range.is_some() || o.next.is_some() {
+        return Err("--word lists words in all memory; it takes no --within, --compare, --float, --range or --next".into());
     }
     let (id, _) = game(&o.run_dir)?;
     let process = Process::open_memory(id, false).ok_or("the game's memory cannot be opened")?;
