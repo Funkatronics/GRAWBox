@@ -81,7 +81,9 @@ struct Options {
 /// The options each action takes besides --run-dir; any other is refused, not ignored.
 fn allowed(action: &str) -> &'static [&'static str] {
     match action {
-        "start" => &["--exe", "--game-root", "--entry", "--user-root", "--cache-root", "--resolution", "--adapter", "--extra"],
+        "start" => {
+            &["--exe", "--game-root", "--entry", "--user-root", "--cache-root", "--resolution", "--adapter", "--extra"]
+        }
         "press" => &["--line"],
         "shot" => &["--name"],
         "wait" => &["--pattern", "--min-draws", "--state", "--timeout", "--scripts"],
@@ -139,7 +141,10 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
         }
     }
     if !["start", "press", "shot", "wait", "peek", "poke", "scan", "states", "stop"].contains(&o.action.as_str()) {
-        return Err(format!("unknown action \"{}\" (start, press, shot, wait, peek, poke, scan, states or stop)", o.action));
+        return Err(format!(
+            "unknown action \"{}\" (start, press, shot, wait, peek, poke, scan, states or stop)",
+            o.action
+        ));
     }
     // --timeout is taken by every action, as before (only wait and the controllers use it).
     if let Some(a) = given.iter().find(|a| a.as_str() != "--timeout" && !allowed(&o.action).contains(&a.as_str())) {
@@ -232,18 +237,23 @@ fn game_memory(run_dir: &Path, write: bool) -> Result<Process, String> {
     match Process::open_memory(id, write) {
         Some(p) if p.running() && p.start_time() == started && started.is_some() => Ok(p),
         Some(p) if !p.running() => Err("the game is no longer running".into()),
-        Some(p) if p.start_time().is_some() => Err("the game is no longer running (its id is another process now)".into()),
+        Some(p) if p.start_time().is_some() => {
+            Err("the game is no longer running (its id is another process now)".into())
+        }
         Some(_) => Err("the game's start time could not be checked on its memory handle".into()),
         None => Err("the game's memory cannot be opened (it may have just exited)".into()),
     }
 }
 
-
 /// A file the tools write or read for a run: a relative path is in the run folder, so nothing taken
 /// from the game's memory lands in the working directory (the repository, often).
 fn in_run(run_dir: &Path, p: &str) -> String {
     let path = Path::new(p);
-    if path.is_absolute() { p.to_string() } else { run_dir.join(path).display().to_string() }
+    if path.is_absolute() {
+        p.to_string()
+    } else {
+        run_dir.join(path).display().to_string()
+    }
 }
 fn existing(path: &str) -> Result<PathBuf, String> {
     let p = std::path::absolute(path).map_err(|e| format!("{path}: {e}"))?;
@@ -289,7 +299,11 @@ fn start(o: &Options) -> Result<String, String> {
         let previous = o.run_dir.join("run.previous.log");
         // If the old copy is held open (a viewer), empty the log instead (the old one is lost then).
         if fs::rename(&log, &previous).is_err() {
-            eprintln!("note: {} or {} is held open, so the last run's log is not kept", log.display(), previous.display());
+            eprintln!(
+                "note: {} or {} is held open, so the last run's log is not kept",
+                log.display(),
+                previous.display()
+            );
             fs::write(&log, "").map_err(|e| {
                 // Lines of the new run after an old one could send the memory tools to the old
                 // run's memory base (and poke to the wrong place): refuse instead.
@@ -463,8 +477,7 @@ fn guest_base(run_dir: &Path) -> Result<u64, String> {
     if lines.len() > 1 {
         return Err("run.log holds more than one run: stop the game and start it again with live start".into());
     }
-    let line = lines.first().copied()
-        .ok_or("the log has no guest memory line yet")?;
+    let line = lines.first().copied().ok_or("the log has no guest memory line yet")?;
     let rest = line.split("virtual base 0x").nth(1).unwrap_or_default();
     let hex: String = rest.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
     // The line goes on after the number: a line cut where the read stopped has nothing after it.
@@ -666,8 +679,10 @@ impl HitReader {
         }
         match got {
             0 => Ok(None),
-            8 => Ok(Some((u32::from_le_bytes([record[0], record[1], record[2], record[3]]),
-                          f32::from_le_bytes([record[4], record[5], record[6], record[7]])))),
+            8 => Ok(Some((
+                u32::from_le_bytes([record[0], record[1], record[2], record[3]]),
+                f32::from_le_bytes([record[4], record[5], record[6], record[7]]),
+            ))),
             _ => Err(format!("{} is cut short (its last hit is incomplete)", self.path)),
         }
     }
@@ -686,7 +701,10 @@ fn scan(o: &Options) -> Result<String, String> {
     }
     let pair = |name: &str, r: &str| {
         let (a, b) = r.split_once(':').ok_or(format!("{name} is min:max"))?;
-        let (a, b): (f32, f32) = (a.parse().map_err(|_| format!("{name} is min:max"))?, b.parse().map_err(|_| format!("{name} is min:max"))?);
+        let (a, b): (f32, f32) = (
+            a.parse().map_err(|_| format!("{name} is min:max"))?,
+            b.parse().map_err(|_| format!("{name} is min:max"))?,
+        );
         if !a.is_finite() || !b.is_finite() {
             return Err(format!("{name} takes finite numbers"));
         }
@@ -717,7 +735,9 @@ fn scan(o: &Options) -> Result<String, String> {
     let next_ok = |address: u32| {
         let mut bytes = [0u8; 4];
         address as u64 + 8 <= GUEST_END
-            && next.is_none_or(|(a, b)| process.read(base + address as u64 + 4, &mut bytes) && (a..=b).contains(&f32::from_be_bytes(bytes)))
+            && next.is_none_or(|(a, b)| {
+                process.read(base + address as u64 + 4, &mut bytes) && (a..=b).contains(&f32::from_be_bytes(bytes))
+            })
     };
     // Read before the file is made, as --within and --out may name the same file.
     let run_file = |p: &str| in_run(&o.run_dir, p);
@@ -773,11 +793,17 @@ fn scan(o: &Options) -> Result<String, String> {
         each_readable(&process, base, 0, SCAN_END, |at, chunk| {
             for (i, bytes) in chunk.as_chunks::<4>().0.iter().enumerate() {
                 let now = f32::from_be_bytes(*bytes);
-                if (zeros || now != 0.0) && filter.keeps(now, None) && (next.is_none() || match chunk.get(4 * i + 4..4 * i + 8) {
-                    // The next float is usually in this piece; read it on its own only at the end.
-                    Some(b) => next.is_some_and(|(lo, hi)| (lo..=hi).contains(&f32::from_be_bytes([b[0], b[1], b[2], b[3]]))),
-                    None => next_ok((at + 4 * i as u64) as u32),
-                }) {
+                if (zeros || now != 0.0)
+                    && filter.keeps(now, None)
+                    && (next.is_none()
+                        || match chunk.get(4 * i + 4..4 * i + 8) {
+                            // The next float is usually in this piece; read it on its own only at the end.
+                            Some(b) => next.is_some_and(|(lo, hi)| {
+                                (lo..=hi).contains(&f32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+                            }),
+                            None => next_ok((at + 4 * i as u64) as u32),
+                        })
+                {
                     hits.add((at + 4 * i as u64) as u32, now);
                 }
             }
@@ -850,7 +876,9 @@ impl Hits {
 /// "address -> word" lines; all of them go to --out if given. Not a float scan: no --within.
 fn find_words(o: &Options, range: &str) -> Result<String, String> {
     if o.within.is_some() || o.compare.is_some() || o.float.is_some() || o.range.is_some() || o.next.is_some() {
-        return Err("--word lists words in all memory; it takes no --within, --compare, --float, --range or --next".into());
+        return Err(
+            "--word lists words in all memory; it takes no --within, --compare, --float, --range or --next".into()
+        );
     }
     let (a, b) = range.split_once(':').ok_or("--word is min:max")?;
     let bound = |text: &str| u32::try_from(number(text)?).map_err(|_| format!("--word: {text} is more than 32 bits"));
@@ -861,8 +889,13 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
     let process = game_memory(&o.run_dir, false)?;
     let base = guest_base(&o.run_dir)?;
     let out_path = o.out.as_deref().map(|p| in_run(&o.run_dir, p));
-    let mut out = out_path.as_deref()
-        .map(|path| fs::File::create(format!("{path}.part")).map(std::io::BufWriter::new).map_err(|e| format!("{path}.part: {e}")))
+    let mut out = out_path
+        .as_deref()
+        .map(|path| {
+            fs::File::create(format!("{path}.part"))
+                .map(std::io::BufWriter::new)
+                .map_err(|e| format!("{path}.part: {e}"))
+        })
         .transpose()?;
     let (mut count, mut shown, mut error) = (0u64, Vec::new(), None);
     each_readable(&process, base, 0, SCAN_END, |at, chunk| {
@@ -895,7 +928,7 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
             return Err(format!("--out: {e}"));
         }
         drop(file); // closed before the rename, which Windows refuses on an open file
-        // Only a whole list takes the name: an earlier one there stays if this fails.
+                    // Only a whole list takes the name: an earlier one there stays if this fails.
         let path = out_path.as_deref().unwrap_or_default();
         if let Err(e) = fs::rename(format!("{path}.part"), path) {
             let _ = fs::remove_file(format!("{path}.part"));
@@ -947,7 +980,8 @@ fn state_name(text: &[u8]) -> Option<(String, bool)> {
         let first = rest.iter().position(|&c| c == b']')?;
         let rest2 = rest[first + 1..].strip_prefix(b"[")?;
         let second = rest2.iter().position(|&c| c == b']')?;
-        (word(&rest[..first]) && word(&rest2[..second])).then(|| String::from_utf8_lossy(&bytes[..first + second + 4]).into_owned())
+        (word(&rest[..first]) && word(&rest2[..second]))
+            .then(|| String::from_utf8_lossy(&bytes[..first + second + 4]).into_owned())
     };
     // Read both ways: as converted (entered) and with each 4 bytes reversed (not yet run).
     let reversed: Vec<u8> = text.chunks(4).flat_map(|c| c.iter().rev().copied()).collect();
@@ -1096,7 +1130,11 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
         match guest_base(&o.run_dir) {
             Ok(base) => break base,
             // Only a line not written yet can come while waiting; other errors are final.
-            Err(e) if !(e.contains("no log yet") || e.contains("no guest memory line") || e.contains("not complete")) => return Err(e),
+            Err(e)
+                if !(e.contains("no log yet") || e.contains("no guest memory line") || e.contains("not complete")) =>
+            {
+                return Err(e)
+            }
             Err(_) if game.running() && clock.elapsed() < Duration::from_secs(o.timeout) => {
                 std::thread::sleep(Duration::from_millis(250)); // polling the log
             }
@@ -1118,10 +1156,14 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
             found.into_iter().filter(|s| pattern.is_match(&s.name)).collect()
         } else {
             // Between scans, the matching blocks seen so far, entered or not.
-            tracker.addresses().into_iter().filter_map(|address| {
-                let (name, entered) = state_name(&trace_text(&process, base, address as u64))?;
-                pattern.is_match(&name).then_some(ScriptState { address, name, entered })
-            }).collect()
+            tracker
+                .addresses()
+                .into_iter()
+                .filter_map(|address| {
+                    let (name, entered) = state_name(&trace_text(&process, base, address as u64))?;
+                    pattern.is_match(&name).then_some(ScriptState { address, name, entered })
+                })
+                .collect()
         };
         if let Some((name, already)) = tracker.scan(&found) {
             // Entered before the wait, or what is left of an earlier load: memory can't tell.

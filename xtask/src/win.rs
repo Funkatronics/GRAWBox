@@ -68,11 +68,15 @@ extern "system" {
     fn GetExitCodeProcess(h: HANDLE, code: *mut u32) -> i32;
     fn TerminateProcess(h: HANDLE, code: u32) -> i32;
     fn CloseHandle(h: HANDLE) -> i32;
-    fn ReadProcessMemory(h: HANDLE, address: *const c_void, buffer: *mut c_void, size: usize,
-                         read: *mut usize) -> i32;
+    fn ReadProcessMemory(h: HANDLE, address: *const c_void, buffer: *mut c_void, size: usize, read: *mut usize) -> i32;
     fn VirtualQueryEx(h: HANDLE, address: *const c_void, info: *mut c_void, length: usize) -> usize;
-    fn WriteProcessMemory(h: HANDLE, address: *mut c_void, buffer: *const c_void, size: usize,
-                          written: *mut usize) -> i32;
+    fn WriteProcessMemory(
+        h: HANDLE,
+        address: *mut c_void,
+        buffer: *const c_void,
+        size: usize,
+        written: *mut usize,
+    ) -> i32;
 }
 
 #[link(name = "user32")]
@@ -168,9 +172,8 @@ impl Process {
 
     pub fn write(&self, address: u64, data: &[u8]) -> bool {
         let mut done = 0;
-        let ok = unsafe {
-            WriteProcessMemory(self.0, address as *mut c_void, data.as_ptr().cast(), data.len(), &mut done)
-        };
+        let ok =
+            unsafe { WriteProcessMemory(self.0, address as *mut c_void, data.as_ptr().cast(), data.len(), &mut done) };
         ok != 0 && done == data.len()
     }
 
