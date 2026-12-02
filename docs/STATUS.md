@@ -9,9 +9,9 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   behaviour, scripted input. Check them again before building on them.
 - Both games run at a steady 60 fps at 1280x720 in their first gameplay saves, the GPU about half busy. A remote
   session can hold presents to about 30 fps: measure frame rates on a local display.
-- Test runs: `tools/live.ps1` (start, press, shot, stop) drives a game step by step, a press at a time, with a capture
-  to decide the next; the autopilot driver reads presses from a file while the game runs. The timed pad scripts are
-  not used any more. Runs are at 1280x720 unless the work needs more, with `grawbox-recipes.bin` beside the program
+- Test runs: `cargo xtask live` (start, press, shot, wait, stop) drives a game step by step, a press at a time,
+  with a capture to decide the next; the autopilot driver reads presses from a file while the game runs. The timed
+  pad scripts are not used any more. Runs are at 1280x720 unless the work needs more, with `grawbox-recipes.bin` beside the program
   (otherwise every shader compiles when first drawn) and a cache folder.
 - Renderer options come from `GRAWBOX_<NAME>` in the environment (`GRAWBOX_NATIVE_HUD_TRACE`,
   `GRAWBOX_NATIVE_CAPTURE_DIR`), not the command line. `draw-debug.txt` in the capture folder takes a number: 16 logs
@@ -201,13 +201,13 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 
 - Portable in the ignored `.tools/`: SDK 0.11.0, LLVM 22.1.8 (22 or newer is required), CMake 3.31.8, Ninja 1.13.1. Visual
   Studio 2026 C++ tools (full or Build Tools), Windows SDK 26100, and Rust for the launcher and the tools (`cargo xtask`:
-  `build`, `check-commit`, `extract`, `fetch-fonts`, `fetch-native`, `make-recipes`, `match-functions`; no Python).
+  `build`, `check-commit`, `extract`, `fetch-fonts`, `fetch-native`, `live`, `make-recipes`, `match-functions`,
+  `package-test`, `release`, `snapshot`; no Python or PowerShell).
 - New clone: create `.git/private-words` (names, host names) and `.git/blocked-attribution` (attribution phrases), one
   entry per line, then `cargo xtask check-commit --install` for the hooks. Both files are untracked and required.
-- `cargo xtask build graw1|graw2`; `tools/live.ps1` runs a build step by step with presses
-  and captures; `tools/package_test.ps1` makes a private
-  test folder, `tools/snapshot.ps1` one from main. Saves make runs start near gameplay (GRAW 1 helicopter, GRAW 2
-  training).
+- `cargo xtask build graw1|graw2`; `cargo xtask live` runs a build step by step with presses and captures;
+  `cargo xtask package-test` makes a private test folder, `cargo xtask snapshot` one from main. Saves make runs
+  start near gameplay (GRAW 1 helicopter, GRAW 2 training).
 - `GRAWBOX_NATIVE_PROMPT_DUMP=<folder>` writes small textures, to find button prompts.
 
 ## Next

@@ -4,9 +4,13 @@ mod build;
 mod check_commit;
 mod extract;
 mod fetch;
+mod live;
 mod match_functions;
+mod package;
+mod pattern;
 mod recipes;
 mod release;
+mod win;
 
 const USAGE: &str = "\
 cargo xtask <command>
@@ -22,12 +26,18 @@ cargo xtask <command>
     fetch-fonts      download the launcher's font into launcher/fonts
     fetch-native <rexglue-sdk clone>
                      get the SDK sources the native renderer is built with into .tools
+    live <start|press|shot|wait|stop> --run-dir F [...]
+                     run a game build step by step with presses and captures (see live --help)
     make-recipes --out <file> [--shaders <.sdf>] <pipelines.bin>...
                      merge playtest pipeline stores into a recipe file
     match-functions <generated A> <generated B> <address in A> [...]
                      find functions of one generated program in another
+    package-test <graw1|graw2> --out F [--runtime F] [--recipes F]
+                     make a private test folder from the game's current build
     release <X.Y.Z> [--sdk-source F] [--notes F] [--skip-build] [--publish] [--prerelease]
                      build the release zip; --publish tags and uploads it (docs/RELEASING.md)
+    snapshot --sdk-source F --runtime F [--out F] [--recipes1 F] [--recipes2 F]
+                     build both games from main as on GitHub and package them for testing
 ";
 
 fn main() {
@@ -39,7 +49,10 @@ fn main() {
         Some("extract") => extract::main(&rest),
         Some("fetch-fonts") => fetch::fonts(&rest),
         Some("fetch-native") => fetch::native(&rest),
+        Some("live") => live::main(&rest),
         Some("make-recipes") => recipes::main(&rest),
+        Some("package-test") => package::package_main(&rest),
+        Some("snapshot") => package::snapshot_main(&rest),
         Some("release") => release::main(&rest),
         Some("match-functions") => match_functions::main(&rest),
         _ => {
