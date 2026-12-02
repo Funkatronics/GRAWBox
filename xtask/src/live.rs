@@ -23,7 +23,7 @@ Run a game build step by step: start it, look at a capture, send a press, repeat
     cargo xtask live peek --run-dir <folder> --address <guest address> [--length 16] [--out <file>]
                           (--length up to 0x10000, or 0x10000000 with --out)
     cargo xtask live poke --run-dir <folder> --address <guest address> --bytes <hex>
-    cargo xtask live scan --run-dir <folder> [--float <value> [--tolerance 0.01]] [--range min:max]
+    cargo xtask live scan --run-dir <folder> [--float <value> [--tolerance 0.01]] [--range min:max (not 0)]
                           [--within <earlier scan> [--compare less|greater|same|changed]] [--out <file>]
     cargo xtask live scan --run-dir <folder> --word min:max [--out <file>]   words in that range
     cargo xtask live states --run-dir <folder> [--pattern <regex>]   script states, entered or not
@@ -70,11 +70,30 @@ struct Options {
     state: Option<String>,
 }
 
+/// The options each action takes besides --run-dir; any other is refused, not ignored.
+fn allowed(action: &str) -> &'static [&'static str] {
+    match action {
+        "start" => &["--exe", "--game-root", "--entry", "--user-root", "--cache-root", "--resolution", "--adapter", "--extra"],
+        "press" => &["--line"],
+        "shot" => &["--name"],
+        "wait" => &["--pattern", "--min-draws", "--state", "--timeout"],
+        "peek" => &["--address", "--length", "--out"],
+        "poke" => &["--address", "--bytes"],
+        "scan" => &["--float", "--tolerance", "--range", "--within", "--compare", "--word", "--out"],
+        "states" => &["--pattern"],
+        _ => &[],
+    }
+}
+
 fn parse(arguments: &[String]) -> Result<Options, String> {
     let mut o = Options { resolution: "1280x720".into(), adapter: -1, timeout: 120, ..Default::default() };
     let mut run_dir = None;
+    let mut given: Vec<String> = Vec::new();
     let mut it = arguments.iter();
     while let Some(a) = it.next() {
+        if a.starts_with("--") && a != "--run-dir" {
+            given.push(a.clone());
+        }
         let mut value = || it.next().cloned().ok_or_else(|| format!("{a} needs a value"));
         fn number<T: std::str::FromStr>(a: &str, v: String) -> Result<T, String> {
             v.parse().map_err(|_| format!("{a} needs a number, not {v}"))
@@ -111,6 +130,12 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
     }
     if !["start", "press", "shot", "wait", "peek", "poke", "scan", "states", "stop"].contains(&o.action.as_str()) {
         return Err(format!("unknown action \"{}\" (start, press, shot, wait, peek, poke, scan, states or stop)", o.action));
+    }
+    if let Some(a) = given.iter().find(|a| !allowed(&o.action).contains(&a.as_str())) {
+        return Err(format!("{} takes no {a}", o.action));
+    }
+    if o.tolerance.is_some() && o.float.is_none() {
+        return Err("--tolerance goes with --float".into());
     }
     let run_dir = run_dir.ok_or("--run-dir is needed")?;
     o.run_dir = std::path::absolute(&run_dir).map_err(|e| format!("{run_dir}: {e}"))?;
@@ -204,6 +229,9 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
 
 fn start(o: &Options) -> Result<String, String> {
     // The game starts in the run folder: relative paths must not reach it.
+    if game(&o.run_dir).is_ok() {
+        return Err("a game started here is still running: live stop first".into());
+    }
     let game_root = existing(o.game_root.as_deref().unwrap_or_default())?;
     let exe = existing(o.exe.as_deref().unwrap_or_default())?;
     let user = o.run_dir.join("user");
@@ -378,7 +406,8 @@ fn wait(o: &Options) -> Result<String, String> {
 /// The host address of guest address 0, from the SDK's line in the run's log (the last one, should
 /// the log hold more than one run).
 fn guest_base(run_dir: &Path) -> Result<u64, String> {
-    let log = fs::read_to_string(run_dir.join("run.log")).map_err(|_| "the run has no log yet")?;
+    let bytes = fs::read(run_dir.join("run.log")).map_err(|_| "the run has no log yet")?;
+    let log = String::from_utf8_lossy(&bytes);
     let line = log.lines().rev().find(|l| l.contains("Guest memory mapped at virtual base 0x"))
         .ok_or("the log has no guest memory line yet")?;
     let hex = line.split("virtual base 0x").nth(1).unwrap_or_default();
@@ -386,7 +415,8 @@ fn guest_base(run_dir: &Path) -> Result<u64, String> {
     u64::from_str_radix(&hex, 16).map_err(|_| "the guest memory line is not readable".into())
 }
 
-fn number(text: &str) -> Result<u64, String> {
+/// A number in decimal or 0x hex (also for image-strings).
+pub fn number(text: &str) -> Result<u64, String> {
     let t = text.trim();
     match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
         Some(hex) => u64::from_str_radix(hex, 16),
@@ -569,7 +599,7 @@ fn scan(o: &Options) -> Result<String, String> {
             }
         }
     } else {
-        // Zero words are most of memory: kept only when a value near 0 was asked for.
+        // Zero words are most of memory: kept only for a --float near 0, never for a --range.
         let zeros = filter.near.is_some_and(|(v, t)| v.abs() <= t);
         each_readable(&process, base, 0, GUEST_END, |at, chunk| {
             for (i, bytes) in chunk.as_chunks::<4>().0.iter().enumerate() {
@@ -688,7 +718,7 @@ fn state_name(text: &[u8]) -> Option<(String, bool)> {
     let readable = |b: &[u8]| b.starts_with(b"[") && b.iter().take(4).all(|c| c.is_ascii_graphic());
     let (bytes, entered) = if text.starts_with(b"[") {
         (text.to_vec(), true)
-    } else if text.get(..4) == Some(b"ZTB[") || text.get(3) == Some(&b'[') {
+    } else if text.get(3) == Some(&b'[') {
         (text.chunks(4).flat_map(|c| c.iter().rev().copied()).collect(), false)
     } else {
         return None;
@@ -840,6 +870,10 @@ mod tests {
         assert!(parse(&args(&["wait", "--run-dir", "r", "--timeout", "x", "--pattern", "a"])).is_err());
         assert!(parse(&args(&["jump", "--run-dir", "r"])).is_err());
         assert!(parse(&args(&["stop"])).is_err());
+        assert!(parse(&args(&["states", "--run-dir", "r", "--state", "x"])).is_err());
+        assert!(parse(&args(&["scan", "--run-dir", "r", "--range", "0:1", "--tolerance", "1"])).is_err());
+        assert!(parse(&args(&["wait", "--run-dir", "r", "--state", "x", "--pattern", "y"])).is_err());
+        assert!(parse(&args(&["peek", "--run-dir", "r", "--address", "0", "--length", "4"])).is_ok());
     }
 
     #[test]

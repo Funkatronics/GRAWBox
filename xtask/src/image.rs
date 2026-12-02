@@ -3,6 +3,7 @@
 
 use std::fs;
 
+use crate::live::number;
 use crate::pattern::Pattern;
 
 const STRINGS_USAGE: &str = "\
@@ -10,16 +11,6 @@ List the strings of a dumped image with their guest addresses.
 
     cargo xtask image-strings <image> [--base 0x82000000] [--min 5] [--pattern <regex>]
 ";
-
-
-fn number(text: &str) -> Result<u64, String> {
-    let t = text.trim();
-    match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
-        Some(hex) => u64::from_str_radix(hex, 16),
-        None => t.parse(),
-    }
-    .map_err(|_| format!("{text} is not a number"))
-}
 
 /// Runs of printable ASCII of at least `min` bytes, ended by a zero or the end, with their offsets.
 pub fn strings(image: &[u8], min: usize) -> Vec<(usize, String)> {

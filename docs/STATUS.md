@@ -5,10 +5,11 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 
 ## Real GPU runs (from 2026-11-30)
 
-- **Agent playtests** (#87): progress is read from the game's memory, not captures. GRAW 1's
-  campaign scripts mark each state as entered when it first runs (`cargo xtask live states`, `live wait
-  --state`); the player's position is found, the objective's not yet. Plans of steps that end on script
-  states come next, training first.
+- **Agent playtests** (#87): progress is read from the game's memory, not captures. In GRAW 1's training
+  a script block's text turns from reversed to readable as its state runs, so far as seen
+  (`cargo xtask live states`, `live wait --state`). Once, polling the blocks found by a first scan missed
+  a state `states` showed as entered, cause unknown; the wait rescans. The player's position is found,
+  the objective's not yet. Plans of steps that end on script states come next, training first.
 - Findings from CPU runs (0.2 to 2 fps) are suspect where timing matters: frame cap, stalls, HUD and loading
   behaviour, scripted input. Check them again before building on them.
 - Both games run at a steady 60 fps at 1280x720 in their first gameplay saves, the GPU about half busy. A remote
