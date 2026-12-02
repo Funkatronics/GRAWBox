@@ -219,7 +219,8 @@ fn game_memory(run_dir: &Path, write: bool) -> Result<Process, String> {
     let started: Option<u64> = text.split_whitespace().nth(1).and_then(|p| p.parse().ok());
     match Process::open_memory(id, write) {
         Some(p) if p.running() && p.start_time() == started && started.is_some() => Ok(p),
-        Some(_) => Err("the game is no longer running".into()),
+        Some(p) if !p.running() => Err("the game is no longer running".into()),
+        Some(_) => Err("the game's start time could not be checked on its memory handle".into()),
         None => Err("the game's memory cannot be opened (it may have just exited)".into()),
     }
 }
@@ -677,7 +678,8 @@ fn scan(o: &Options) -> Result<String, String> {
     let base = guest_base(&o.run_dir)?;
     let next_ok = |address: u32| {
         let mut bytes = [0u8; 4];
-        next.is_none_or(|(a, b)| process.read(base + address as u64 + 4, &mut bytes) && (a..=b).contains(&f32::from_be_bytes(bytes)))
+        address as u64 + 8 <= GUEST_END
+            && next.is_none_or(|(a, b)| process.read(base + address as u64 + 4, &mut bytes) && (a..=b).contains(&f32::from_be_bytes(bytes)))
     };
     // Read before the file is made, as --within and --out may name the same file.
     let earlier = o.within.as_deref().map(HitReader::open).transpose()?;
@@ -970,8 +972,9 @@ impl StateWait {
         };
         for s in found {
             match seen.get(&s.address) {
-                Some(true) => {}                                      // entered before the wait
+                Some(true) if s.entered => {} // entered before the wait
                 Some(false) | None if s.entered => return Some((s.name.clone(), false)),
+                // Not entered: new, or loaded again where an entered copy was. Watched from now.
                 _ => {
                     seen.insert(s.address, false);
                 }
@@ -1011,7 +1014,8 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
                 script_states(&process, base).into_iter().filter(|s| pattern.is_match(&s.name)).collect();
             scanned = Some(Instant::now());
             if let Some((name, already)) = tracker.scan(&found) {
-                let already = if already { " (already)" } else { "" };
+                // Entered before the wait, or what is left of an earlier load: memory can't tell.
+                let already = if already { " (already: before the wait, or an earlier load's copy)" } else { "" };
                 return Ok(format!("{:.1} s: {name}{already}", clock.elapsed().as_secs_f64()));
             }
             waiting = found.into_iter().filter(|s| !s.entered).collect();
@@ -1112,6 +1116,11 @@ mod tests {
         let mut w = StateWait::default();
         assert_eq!(w.scan(&[]), None);
         assert_eq!(w.scan(&[at(5, "[S][B]", true)]), Some(("[S][B]".into(), false)));
+        // Loaded again at an address where an entered copy was: watched anew, then entered.
+        let mut w = StateWait::default();
+        assert_eq!(w.scan(&[at(7, "[S][C]", true), at(8, "[S][C]", false)]), None);
+        assert_eq!(w.scan(&[at(7, "[S][C]", false), at(8, "[S][C]", false)]), None);
+        assert_eq!(w.scan(&[at(7, "[S][C]", true), at(8, "[S][C]", false)]), Some(("[S][C]".into(), false)));
     }
 
     #[test]

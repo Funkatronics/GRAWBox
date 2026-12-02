@@ -31,7 +31,9 @@ pub fn strings(image: &[u8], min: usize) -> Vec<(usize, String)> {
             }
             broken = false;
         } else if !printable {
-            if start.take().is_some() {
+            // Only a run long enough to be a string is broken; a few printable bytes before a
+            // length or flag byte are not, and the string after it still counts.
+            if start.take().is_some_and(|s| i - s >= min) {
                 broken = true;
             }
         } else if start.is_none() && !broken {
@@ -96,6 +98,9 @@ mod tests {
         assert_eq!(found, [(1, "abcdef".into()), (11, "hello world".into()), (25, "abcde".into())]);
         assert_eq!(strings(b"\x01load %s\n\0", 5), [(1, "load %s\n".into())]);
         // A string cut by a stray byte is skipped whole, not listed from the middle.
-        assert_eq!(strings(b"abc\x80defgh\0ijklm\0", 5), [(10, "ijklm".into())]);
+        assert_eq!(strings(b"abcdefg\x80hijkl\0mnopq\0", 5), [(14, "mnopq".into())]);
+        // A short run before a length or flag byte is not a string: the one after it counts.
+        assert_eq!(strings(b"\0A\x07hello world\0", 5), [(3, "hello world".into())]);
+        assert_eq!(strings(b"abc\x80defgh\0", 5), [(4, "defgh".into())]);
     }
 }
