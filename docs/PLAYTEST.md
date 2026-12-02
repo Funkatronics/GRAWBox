@@ -37,8 +37,8 @@ are the multiplayer and co-op program's (`default.xex`), not the campaign's. The
 almost no script names in it.
 
 - **Script states.** Each block of a campaign script opens with a trace operation (`E00D0F1C` once
-  converted) whose text is `[Script][State] comment`, e.g. `[BTZ_Tuto_Obj_1][CoverSequence1_Peek] Le joueur est
-  entré à cover et doit peeker`. Scripts are loaded as stored, in little-endian words; the engine converts a
+  converted) whose text is `[Script][State] comment`, e.g. `[BTZ_Tuto_Obj_1][CoverSequence1_Peek]` and a
+  comment. Scripts are loaded as stored, in little-endian words; the engine converts a
   block to big-endian the first time it runs it. So a block whose text reads forwards has been entered, one
   with each 4 bytes reversed has not. `cargo xtask live states` lists them; `live wait --state <regex>` waits
   for one. Checked in training: 181 tutorial states found, and `Cover_Sequence_1` turned entered as the
@@ -58,8 +58,10 @@ almost no script names in it.
 - **Objective.** The HUD's yellow marker and its distance read-out come from the objective's position. Not
   found yet; it is what "go to the objective" steps need.
 
-GRAW 2's `Yeti.big` has the same trace texts (`[M00TA_WORKSHOP1][...]` for its training, `M00TA_DEBUG`,
-`M00TA_NARRCOM_BUTTONS`). Whether its loading converts blocks the same way is not checked.
+GRAW 2's `Yeti.big` has the | `live scan --float V / --range a:b [--within F --compare less|greater|same|changed]` | find floats and narrow them as the game changes |
+| `live scan --word a:b` | find words in a range (pointers into an object) | trace texts (`[M00TA_WORKSHOP1][...]` for its training, `M00TA_DEBUG`,
+`M00TA_NARRCOM_BUTTONS`). Whether its loading converts blocks the | `live scan --float V / --range a:b [--within F --compare less|greater|same|changed]` | find floats and narrow them as the game changes |
+| `live scan --word a:b` | find words in a range (pointers into an object) | way is not checked.
 
 ## Tools
 
@@ -67,7 +69,8 @@ GRAW 2's `Yeti.big` has the same trace texts (`[M00TA_WORKSHOP1][...]` for its t
 |---|---|
 | `live peek --address A [--length N] [--out F]` | read guest memory (hex, or a file) |
 | `live poke --address A --bytes HEX` | write guest memory |
-| `live scan --float V / --range a:b / --word a:b [--within F --compare less\|greater\|same\|changed]` | find values and narrow them as the game changes |
+| `live scan --float V / --range a:b [--within F --compare less\|greater\|same\|changed]` | find floats and narrow them as the game changes |
+| `live scan --word a:b [--out F]` | find words in a range (pointers into an object) |
 | `live states [--pattern R]` | the script states and whether they were entered |
 | `live wait --state R` | wait until a matching state is entered |
 | `image-strings <image>` | strings of a dumped image (`live peek --address 0x82000000 --out`) by address |

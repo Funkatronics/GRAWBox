@@ -27,8 +27,9 @@ cargo xtask <command>
     fetch-fonts      download the launcher's font into launcher/fonts
     fetch-native <rexglue-sdk clone>
                      get the SDK sources the native renderer is built with into .tools
-    live <start|press|shot|wait|stop> --run-dir F [...]
-                     run a game build step by step with presses and captures (see live --help)
+    live <start|press|shot|wait|peek|poke|scan|states|stop> --run-dir F [...]
+                     run a game build step by step: presses, captures, its memory and script
+                     states (see live --help)
     image-strings <image> [--pattern R]
                      the strings of an image dumped with live peek, by guest address
     make-recipes --out <file> [--shaders <.sdf>] <pipelines.bin>...
