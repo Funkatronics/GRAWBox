@@ -30,7 +30,7 @@ cargo xtask <command>
     live <start|press|shot|wait|peek|poke|scan|states|stop> --run-dir F [...]
                      run a game build step by step: presses, captures, its memory and script
                      states (see live --help)
-    image-strings <image> [--pattern R]
+    image-strings <image> [--base A] [--min N] [--pattern R]
                      the strings of an image dumped with live peek, by guest address
     make-recipes --out <file> [--shaders <.sdf>] <pipelines.bin>...
                      merge playtest pipeline stores into a recipe file

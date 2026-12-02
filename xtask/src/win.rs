@@ -116,7 +116,7 @@ impl Process {
     /// Opened to read its memory, and to write it too with `write` (a game the tools started, so
     /// the same user's).
     pub fn open_memory(id: u32, write: bool) -> Option<Process> {
-        let mut access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ;
+        let mut access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ;
         if write {
             access |= PROCESS_VM_WRITE | PROCESS_VM_OPERATION;
         }

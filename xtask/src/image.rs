@@ -12,12 +12,13 @@ List the strings of a dumped image with their guest addresses.
     cargo xtask image-strings <image> [--base 0x82000000] [--min 5] [--pattern <regex>]
 ";
 
-/// Runs of printable ASCII of at least `min` bytes, ended by a zero or the end, with their offsets.
+/// Runs of printable ASCII (tabs and line ends too) of at least `min` bytes, ended by a zero or the
+/// end, with their offsets.
 pub fn strings(image: &[u8], min: usize) -> Vec<(usize, String)> {
     let mut found = Vec::new();
     let mut start = None;
     for (i, &b) in image.iter().chain(std::iter::once(&0)).enumerate() {
-        let printable = (0x20..0x7F).contains(&b) || b == b'\t';
+        let printable = (0x20..0x7F).contains(&b) || matches!(b, b'\t' | b'\n' | b'\r');
         match (printable, start) {
             (true, None) => start = Some(i),
             (false, Some(s)) => {
@@ -55,7 +56,7 @@ pub fn strings_main(arguments: &[String]) -> i32 {
         let image = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
         for (offset, text) in strings(&image, min) {
             if pattern.as_ref().is_none_or(|p| p.is_match(&text)) {
-                println!("0x{:08X} {text}", base + offset as u64);
+                println!("0x{:08X} {}", base + offset as u64, text.escape_debug());
             }
         }
         Ok(())
@@ -82,5 +83,6 @@ mod tests {
         let image = b"\x01abcdef\0xy\0hello world\0\x02\x03abcde";
         let found = strings(image, 5);
         assert_eq!(found, [(1, "abcdef".into()), (11, "hello world".into()), (25, "abcde".into())]);
+        assert_eq!(strings(b"\x01load %s\n\0", 5), [(1, "load %s\n".into())]);
     }
 }

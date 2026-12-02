@@ -20,6 +20,8 @@ Run a game build step by step: start it, look at a capture, send a press, repeat
     cargo xtask live press --run-dir <folder> --line \"A hold 0.2\"   a pad script line without its time
     cargo xtask live shot --run-dir <folder> [--name <file name>]    prints the capture's path
     cargo xtask live wait --run-dir <folder> [--pattern <regex>] [--min-draws <n>] [--state <regex>] [--timeout 120]
+                          --state: a state that ran before counts, said as (already): a block stays
+                          converted until its script is loaded again
     cargo xtask live peek --run-dir <folder> --address <guest address> [--length 16] [--out <file>]
                           (--length up to 0x10000, or 0x10000000 with --out)
     cargo xtask live poke --run-dir <folder> --address <guest address> --bytes <hex>
@@ -250,7 +252,10 @@ fn start(o: &Options) -> Result<String, String> {
     let log = o.run_dir.join("run.log");
     if log.exists() {
         let previous = o.run_dir.join("run.previous.log");
-        fs::rename(&log, &previous).map_err(|e| format!("{}: {e}", log.display()))?;
+        // If the old copy is held open (a viewer), empty the log instead.
+        if fs::rename(&log, &previous).is_err() {
+            fs::write(&log, "").map_err(|e| format!("{}: {e}", log.display()))?;
+        }
     }
     let cache = match &o.cache_root {
         Some(c) => std::path::absolute(c).map_err(|e| format!("{c}: {e}"))?,
@@ -409,7 +414,11 @@ fn wait(o: &Options) -> Result<String, String> {
 /// The host address of guest address 0, from the SDK's line in the run's log (the last one, should
 /// the log hold more than one run).
 fn guest_base(run_dir: &Path) -> Result<u64, String> {
-    let bytes = fs::read(run_dir.join("run.log")).map_err(|_| "the run has no log yet")?;
+    // The SDK writes the line while it starts: only the log's start is read, not a long run's all.
+    let mut bytes = Vec::new();
+    fs::File::open(run_dir.join("run.log"))
+        .and_then(|f| f.take(1 << 20).read_to_end(&mut bytes))
+        .map_err(|_| "the run has no log yet")?;
     let log = String::from_utf8_lossy(&bytes);
     let line = log.lines().rev().find(|l| l.contains("Guest memory mapped at virtual base 0x"))
         .ok_or("the log has no guest memory line yet")?;
@@ -576,7 +585,11 @@ fn scan(o: &Options) -> Result<String, String> {
     let base = guest_base(&o.run_dir)?;
     let pair = |name: &str, r: &str| {
         let (a, b) = r.split_once(':').ok_or(format!("{name} is min:max"))?;
-        Ok::<(f32, f32), String>((a.parse().map_err(|_| format!("{name} is min:max"))?, b.parse().map_err(|_| format!("{name} is min:max"))?))
+        let (a, b): (f32, f32) = (a.parse().map_err(|_| format!("{name} is min:max"))?, b.parse().map_err(|_| format!("{name} is min:max"))?);
+        if a > b {
+            return Err(format!("{name}: {a} is more than {b}"));
+        }
+        Ok::<(f32, f32), String>((a, b))
     };
     let range = o.range.as_deref().map(|r| pair("--range", r)).transpose()?;
     // --next: the float after the hit (the next field, as y after x) must be in that range too.
@@ -686,6 +699,9 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
     let (a, b) = range.split_once(':').ok_or("--word is min:max")?;
     let bound = |text: &str| u32::try_from(number(text)?).map_err(|_| format!("--word: {text} is more than 32 bits"));
     let (low, high) = (bound(a)?, bound(b)?);
+    if low > high {
+        return Err(format!("--word: {a} is more than {b}"));
+    }
     let mut out = o.out.as_deref()
         .map(|path| fs::File::create(path).map(std::io::BufWriter::new).map_err(|e| format!("{path}: {e}")))
         .transpose()?;
