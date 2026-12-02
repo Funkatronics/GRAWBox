@@ -220,6 +220,7 @@ fn game_memory(run_dir: &Path, write: bool) -> Result<Process, String> {
     match Process::open_memory(id, write) {
         Some(p) if p.running() && p.start_time() == started && started.is_some() => Ok(p),
         Some(p) if !p.running() => Err("the game is no longer running".into()),
+        Some(p) if p.start_time().is_some() => Err("the game is no longer running (its id is another process now)".into()),
         Some(_) => Err("the game's start time could not be checked on its memory handle".into()),
         None => Err("the game's memory cannot be opened (it may have just exited)".into()),
     }
@@ -269,9 +270,11 @@ fn start(o: &Options) -> Result<String, String> {
         let previous = o.run_dir.join("run.previous.log");
         // If the old copy is held open (a viewer), empty the log instead.
         if fs::rename(&log, &previous).is_err() {
-            if let Err(e) = fs::write(&log, "") {
-                eprintln!("warning: {}: {e}; the run's log may hold an earlier run too", log.display());
-            }
+            fs::write(&log, "").map_err(|e| {
+                // Lines of the new run after an old one could send the memory tools to the old
+                // run's memory base (and poke to the wrong place): refuse instead.
+                format!("{}: {e}; close what holds the old log open, or use another run folder", log.display())
+            })?;
         }
     }
     let cache = match &o.cache_root {
@@ -521,6 +524,8 @@ fn poke(o: &Options) -> Result<String, String> {
 
 /// "0A1B 2c" gives [0x0A, 0x1B, 0x2C]: hex digits only, whole bytes, spaces ignored.
 fn hex_bytes(text: &str) -> Result<Vec<u8>, String> {
+    let text = text.trim();
+    let text = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")).unwrap_or(text);
     let digits: Vec<u8> = text.bytes().filter(|c| !c.is_ascii_whitespace()).collect();
     if digits.is_empty() || !digits.len().is_multiple_of(2) || !digits.iter().all(u8::is_ascii_hexdigit) {
         return Err("--bytes needs whole bytes of hex digits".into());
@@ -740,7 +745,8 @@ fn scan(o: &Options) -> Result<String, String> {
             }
         });
     }
-    let (count, shown) = hits.finish()?;
+    // A game that exited mid-scan left reads that failed quietly: the hits are not all there.
+    let (count, shown) = hits.finish(process.running())?;
     Ok(format!("{count} hits, saved to {save}{shown}"))
 }
 
@@ -780,10 +786,12 @@ impl Hits {
         }
     }
 
-    fn finish(mut self) -> Result<(u64, String), String> {
+    /// Renames the part file into place; `complete` false (the game exited) removes it instead.
+    fn finish(mut self, complete: bool) -> Result<(u64, String), String> {
         let part = format!("{}.part", self.path);
         let result = match self.error.take() {
             Some(e) => Err(e),
+            None if !complete => Err("the game exited during the scan: its hits are not all there".into()),
             None => self.file.flush().map_err(|e| format!("{part}: {e}")),
         };
         drop(self.file);
@@ -838,6 +846,7 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
     if let Some(mut file) = out {
         let result = match error {
             Some(e) => Err(e),
+            None if !process.running() => Err("the game exited during the scan: the list is not all there".into()),
             None => file.flush().map_err(|e| e.to_string()),
         };
         if let Err(e) = result {
@@ -853,6 +862,9 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
             let _ = fs::remove_file(format!("{path}.part"));
             return Err(format!("{path}: {e}"));
         }
+    }
+    if !process.running() {
+        return Err("the game exited during the scan: the list is not all there".into());
     }
     Ok(format!("{count} words\n{}", shown.join("\n")))
 }
@@ -940,7 +952,11 @@ fn states(o: &Options) -> Result<String, String> {
     let base = guest_base(&o.run_dir)?;
     let pattern = o.pattern.as_deref().map(Pattern::new).transpose().map_err(|e| format!("bad --pattern: {e}"))?;
     let mut lines = Vec::new();
-    for s in script_states(&process, base) {
+    let found = script_states(&process, base);
+    if !process.running() {
+        return Err("the game exited during the read: the list is not all there".into());
+    }
+    for s in found {
         if pattern.as_ref().is_none_or(|p| p.is_match(&s.name)) {
             lines.push(format!("0x{:08X} {} {}", s.address, if s.entered { "entered" } else { "-      " }, s.name));
         }
@@ -1109,6 +1125,7 @@ mod tests {
     #[test]
     fn reads_hex_bytes() {
         assert_eq!(hex_bytes("0A1b 2c"), Ok(vec![0x0A, 0x1B, 0x2C]));
+        assert_eq!(hex_bytes("0x3F800000"), Ok(vec![0x3F, 0x80, 0x00, 0x00]));
         assert!(hex_bytes("+F").is_err());
         assert!(hex_bytes("0é0").is_err()); // even length, so the hex-digit check is what refuses it
         assert!(hex_bytes("ABC").is_err());
