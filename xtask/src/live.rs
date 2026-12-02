@@ -693,7 +693,7 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
         for s in &watched {
             let mut text = [0u8; NAME_BYTES];
             if process.read(base + s.address as u64 + 8, &mut text) {
-                if let Some((name, true)) = state_name(&text) {
+                if let Some((name, true)) = state_name(&text).filter(|(n, _)| pattern.is_match(n)) {
                     return Ok(format!("{:.1} s: {name}", clock.elapsed().as_secs_f64()));
                 }
             }
