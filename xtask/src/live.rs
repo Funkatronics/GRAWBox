@@ -28,7 +28,8 @@ Run a game build step by step: start it, look at a capture, send a press, repeat
     cargo xtask live poke --run-dir <folder> --address <guest address> --bytes <hex>
     cargo xtask live scan --run-dir <folder> [--float <value> [--tolerance 0.01]] [--range min:max (not 0)]
                           [--next min:max] [--within <earlier scan> [--compare less|greater|same|changed]]
-                          [--out <file>]   --next: the float after each hit must be in that range
+                          [--out <file>]   --next: the float after each hit must be in that range;
+                          relative --within and --out files are in the run folder
     cargo xtask live scan --run-dir <folder> --word min:max [--out <file>]   words in that range
     cargo xtask live states --run-dir <folder> [--pattern <regex>] [--scripts min:max]
                           script states, entered or not (--scripts: where to look, 0x40000000:0x50000000)
@@ -709,8 +710,11 @@ fn scan(o: &Options) -> Result<String, String> {
             && next.is_none_or(|(a, b)| process.read(base + address as u64 + 4, &mut bytes) && (a..=b).contains(&f32::from_be_bytes(bytes)))
     };
     // Read before the file is made, as --within and --out may name the same file.
-    let earlier = o.within.as_deref().map(HitReader::open).transpose()?;
-    let save = o.out.clone().unwrap_or_else(|| o.run_dir.join("scan.bin").display().to_string());
+    // Relative files are in the run folder, where the default scan.bin goes too.
+    let in_run = |p: &str| { let path = Path::new(p); if path.is_absolute() { p.to_string() } else { o.run_dir.join(path).display().to_string() } };
+    let within = o.within.as_deref().map(in_run);
+    let earlier = within.as_deref().map(HitReader::open).transpose()?;
+    let save = o.out.as_deref().map(in_run).unwrap_or_else(|| o.run_dir.join("scan.bin").display().to_string());
     let mut hits = Hits::create(&save)?;
     if let Some(mut earlier) = earlier {
         // Hits come in address order: each page of memory is read once, not once per hit.
@@ -903,8 +907,8 @@ fn script_range(o: &Options) -> Result<(u64, u64), String> {
     let Some(text) = &o.scripts else { return Ok(SCRIPT_RANGE) };
     let (a, b) = text.split_once(':').ok_or("--scripts is min:max")?;
     let (a, b) = (number(a)?, number(b)?);
-    if a >= b || b > GUEST_END {
-        return Err("--scripts is min:max within guest memory, min below max".into());
+    if a >= b || b > GUEST_END || a % 4 != 0 || b % 4 != 0 {
+        return Err("--scripts is min:max within guest memory, min below max, both multiples of 4".into());
     }
     Ok((a, b))
 }
@@ -1067,6 +1071,8 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
     let base = loop {
         match guest_base(&o.run_dir) {
             Ok(base) => break base,
+            // Only a line not written yet can come while waiting; other errors are final.
+            Err(e) if !(e.contains("no log yet") || e.contains("no guest memory line") || e.contains("not complete")) => return Err(e),
             Err(_) if game.running() && clock.elapsed() < Duration::from_secs(o.timeout) => {
                 std::thread::sleep(Duration::from_millis(250)); // polling the log
             }
