@@ -68,6 +68,11 @@ extern "system" {
     fn GetExitCodeProcess(h: HANDLE, code: *mut u32) -> i32;
     fn TerminateProcess(h: HANDLE, code: u32) -> i32;
     fn CloseHandle(h: HANDLE) -> i32;
+    fn ReadProcessMemory(h: HANDLE, address: *const c_void, buffer: *mut c_void, size: usize,
+                         read: *mut usize) -> i32;
+    fn VirtualQueryEx(h: HANDLE, address: *const c_void, info: *mut c_void, length: usize) -> usize;
+    fn WriteProcessMemory(h: HANDLE, address: *mut c_void, buffer: *const c_void, size: usize,
+                          written: *mut usize) -> i32;
 }
 
 #[link(name = "user32")]
@@ -108,6 +113,10 @@ pub fn local_time() -> [u16; 7] {
 pub struct Process(HANDLE);
 
 const PROCESS_TERMINATE: u32 = 0x0001;
+const PROCESS_VM_OPERATION: u32 = 0x0008;
+const PROCESS_VM_READ: u32 = 0x0010;
+const PROCESS_QUERY_INFORMATION: u32 = 0x0400; // VirtualQueryEx
+const PROCESS_VM_WRITE: u32 = 0x0020;
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const STILL_ACTIVE: u32 = 259;
 
@@ -115,6 +124,54 @@ impl Process {
     pub fn open(id: u32) -> Option<Process> {
         let h = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, id) };
         (!h.is_null()).then_some(Process(h))
+    }
+
+    /// Opened to read its memory, and to write it too with `write` (a game the tools started, so
+    /// the same user's).
+    pub fn open_memory(id: u32, write: bool) -> Option<Process> {
+        let mut access = PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_QUERY_INFORMATION | PROCESS_VM_READ;
+        if write {
+            access |= PROCESS_VM_WRITE | PROCESS_VM_OPERATION;
+        }
+        let h = unsafe { OpenProcess(access, 0, id) };
+        (!h.is_null()).then_some(Process(h))
+    }
+
+    /// The region of pages around `address` that share a state: (its end, whether it can be read).
+    pub fn region(&self, address: u64) -> Option<(u64, bool)> {
+        // MEMORY_BASIC_INFORMATION on x64: base 0, size 24, state 32, protect 36 (48 bytes).
+        let mut info = [0u64; 6];
+        let got = unsafe { VirtualQueryEx(self.0, address as *const c_void, info.as_mut_ptr().cast(), 48) };
+        if got == 0 {
+            return None;
+        }
+        let bytes: Vec<u8> = info.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let base = u64::from_le_bytes(bytes[0..8].try_into().unwrap_or_default());
+        let size = u64::from_le_bytes(bytes[24..32].try_into().unwrap_or_default());
+        let state = u32::from_le_bytes(bytes[32..36].try_into().unwrap_or_default());
+        let protect = u32::from_le_bytes(bytes[36..40].try_into().unwrap_or_default());
+        const MEM_COMMIT: u32 = 0x1000;
+        const PAGE_NOACCESS: u32 = 0x1;
+        const PAGE_GUARD: u32 = 0x100;
+        let readable = state == MEM_COMMIT && protect & (PAGE_NOACCESS | PAGE_GUARD) == 0 && protect != 0;
+        Some((base + size, readable))
+    }
+
+    /// Reads `buffer.len()` bytes at `address`; false if any of them is not readable.
+    pub fn read(&self, address: u64, buffer: &mut [u8]) -> bool {
+        let mut done = 0;
+        let ok = unsafe {
+            ReadProcessMemory(self.0, address as *const c_void, buffer.as_mut_ptr().cast(), buffer.len(), &mut done)
+        };
+        ok != 0 && done == buffer.len()
+    }
+
+    pub fn write(&self, address: u64, data: &[u8]) -> bool {
+        let mut done = 0;
+        let ok = unsafe {
+            WriteProcessMemory(self.0, address as *mut c_void, data.as_ptr().cast(), data.len(), &mut done)
+        };
+        ok != 0 && done == data.len()
     }
 
     /// When it started, in 100 ns units since 1601 (UTC): with the id, names one process.

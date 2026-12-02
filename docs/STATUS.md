@@ -5,12 +5,17 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 
 ## Real GPU runs (from 2026-11-30)
 
+- **Agent playtests** (#87): progress is read from the game's memory, not captures. In GRAW 1's training
+  a script block's text turns from reversed to readable as its state runs, so far as seen
+  (`cargo xtask live states`, `live wait --state`). Once, polling the blocks found by a first scan missed
+  a state `states` showed as entered, cause unknown; the wait rescans. The player's position is found,
+  the objective's not yet. Plans of steps that end on script states come next, training first.
 - Findings from CPU runs (0.2 to 2 fps) are suspect where timing matters: frame cap, stalls, HUD and loading
   behaviour, scripted input. Check them again before building on them.
 - Both games run at a steady 60 fps at 1280x720 in their first gameplay saves, the GPU about half busy. A remote
   session can hold presents to about 30 fps: measure frame rates on a local display.
 - Test runs: `cargo xtask live` (start, press, shot, wait, stop) drives a game step by step, a press at a time,
-  with a capture to decide the next; the autopilot driver reads presses from a file while the game runs. The timed
+  with a capture to decide the next; peek, poke, scan and states read and write the game's memory (#87); the autopilot driver reads presses from a file while the game runs. The timed
   pad scripts are not used any more. Runs are at 1280x720 unless the work needs more, with `grawbox-recipes.bin` beside the program
   (otherwise every shader compiles when first drawn) and a cache folder.
 - Renderer options come from `GRAWBOX_<NAME>` in the environment (`GRAWBOX_NATIVE_HUD_TRACE`,
