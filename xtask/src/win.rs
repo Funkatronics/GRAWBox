@@ -63,6 +63,10 @@ extern "system" {
     fn GetExitCodeProcess(h: HANDLE, code: *mut u32) -> i32;
     fn TerminateProcess(h: HANDLE, code: u32) -> i32;
     fn CloseHandle(h: HANDLE) -> i32;
+    fn ReadProcessMemory(h: HANDLE, address: *const c_void, buffer: *mut c_void, size: usize,
+                         read: *mut usize) -> i32;
+    fn WriteProcessMemory(h: HANDLE, address: *mut c_void, buffer: *const c_void, size: usize,
+                          written: *mut usize) -> i32;
 }
 
 #[link(name = "user32")]
@@ -97,6 +101,9 @@ pub fn local_time() -> [u16; 7] {
 pub struct Process(HANDLE);
 
 const PROCESS_TERMINATE: u32 = 0x0001;
+const PROCESS_VM_OPERATION: u32 = 0x0008;
+const PROCESS_VM_READ: u32 = 0x0010;
+const PROCESS_VM_WRITE: u32 = 0x0020;
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const STILL_ACTIVE: u32 = 259;
 
@@ -104,6 +111,31 @@ impl Process {
     pub fn open(id: u32) -> Option<Process> {
         let h = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, id) };
         (!h.is_null()).then_some(Process(h))
+    }
+
+    /// Opened to read and write its memory too (a game started by the tools, so the same user's).
+    pub fn open_memory(id: u32) -> Option<Process> {
+        let access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ
+            | PROCESS_VM_WRITE | PROCESS_VM_OPERATION;
+        let h = unsafe { OpenProcess(access, 0, id) };
+        (!h.is_null()).then_some(Process(h))
+    }
+
+    /// Reads `buffer.len()` bytes at `address`; false if any of them is not readable.
+    pub fn read(&self, address: u64, buffer: &mut [u8]) -> bool {
+        let mut done = 0;
+        let ok = unsafe {
+            ReadProcessMemory(self.0, address as *const c_void, buffer.as_mut_ptr().cast(), buffer.len(), &mut done)
+        };
+        ok != 0 && done == buffer.len()
+    }
+
+    pub fn write(&self, address: u64, data: &[u8]) -> bool {
+        let mut done = 0;
+        let ok = unsafe {
+            WriteProcessMemory(self.0, address as *mut c_void, data.as_ptr().cast(), data.len(), &mut done)
+        };
+        ok != 0 && done == data.len()
     }
 
     /// When it started, in 100 ns units since 1601 (UTC): with the id, names one process.

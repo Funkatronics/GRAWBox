@@ -4,6 +4,7 @@ mod build;
 mod check_commit;
 mod extract;
 mod fetch;
+mod image;
 mod live;
 mod match_functions;
 mod package;
@@ -28,6 +29,8 @@ cargo xtask <command>
                      get the SDK sources the native renderer is built with into .tools
     live <start|press|shot|wait|stop> --run-dir F [...]
                      run a game build step by step with presses and captures (see live --help)
+    image-strings <image> [--pattern R]
+                     the strings of an image dumped with live peek, by guest address
     make-recipes --out <file> [--shaders <.sdf>] <pipelines.bin>...
                      merge playtest pipeline stores into a recipe file
     match-functions <generated A> <generated B> <address in A> [...]
@@ -55,6 +58,7 @@ fn main() {
         Some("snapshot") => package::snapshot_main(&rest),
         Some("release") => release::main(&rest),
         Some("match-functions") => match_functions::main(&rest),
+        Some("image-strings") => image::strings_main(&rest),
         _ => {
             print!("{USAGE}");
             2

@@ -19,7 +19,12 @@ Run a game build step by step: start it, look at a capture, send a press, repeat
                            [--adapter -1] [--extra --setting=value]...
     cargo xtask live press --run-dir <folder> --line \"A hold 0.2\"   a pad script line without its time
     cargo xtask live shot --run-dir <folder> [--name <file name>]    prints the capture's path
-    cargo xtask live wait --run-dir <folder> [--pattern <regex>] [--min-draws <n>] [--timeout 120]
+    cargo xtask live wait --run-dir <folder> [--pattern <regex>] [--min-draws <n>] [--state <regex>] [--timeout 120]
+    cargo xtask live peek --run-dir <folder> --address <guest address> [--length 16] [--out <file>]
+    cargo xtask live poke --run-dir <folder> --address <guest address> --bytes <hex>
+    cargo xtask live scan --run-dir <folder> [--float <value> [--tolerance 0.01]] [--range min:max]
+                          [--word min:max] [--within <earlier scan> [--compare less|greater|same|changed]] [--out <file>]
+    cargo xtask live states --run-dir <folder> [--pattern <regex>]   script states, entered or not
     cargo xtask live stop --run-dir <folder>
 
 start: put grawbox-recipes.bin beside the program first, or every shader compiles when first drawn.
@@ -50,6 +55,17 @@ struct Options {
     pattern: Option<String>,
     min_draws: Option<f64>,
     timeout: u64,
+    address: Option<String>,
+    length: Option<String>,
+    out: Option<String>,
+    bytes: Option<String>,
+    float: Option<f64>,
+    tolerance: Option<f64>,
+    within: Option<String>,
+    range: Option<String>,
+    compare: Option<String>,
+    word: Option<String>,
+    state: Option<String>,
 }
 
 fn parse(arguments: &[String]) -> Result<Options, String> {
@@ -76,12 +92,23 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
             "--pattern" => o.pattern = Some(value()?),
             "--min-draws" => o.min_draws = Some(number(a, value()?)?),
             "--timeout" => o.timeout = number(a, value()?)?,
+            "--address" => o.address = Some(value()?),
+            "--length" => o.length = Some(value()?),
+            "--out" => o.out = Some(value()?),
+            "--bytes" => o.bytes = Some(value()?),
+            "--float" => o.float = Some(number(a, value()?)?),
+            "--tolerance" => o.tolerance = Some(number(a, value()?)?),
+            "--within" => o.within = Some(value()?),
+            "--range" => o.range = Some(value()?),
+            "--compare" => o.compare = Some(value()?),
+            "--word" => o.word = Some(value()?),
+            "--state" => o.state = Some(value()?),
             _ if o.action.is_empty() && !a.starts_with('-') => o.action = a.clone(),
             _ => return Err(format!("unknown argument {a}")),
         }
     }
-    if !["start", "press", "shot", "wait", "stop"].contains(&o.action.as_str()) {
-        return Err(format!("unknown action \"{}\" (start, press, shot, wait or stop)", o.action));
+    if !["start", "press", "shot", "wait", "peek", "poke", "scan", "states", "stop"].contains(&o.action.as_str()) {
+        return Err(format!("unknown action \"{}\" (start, press, shot, wait, peek, poke, scan, states or stop)", o.action));
     }
     let run_dir = run_dir.ok_or("--run-dir is needed")?;
     o.run_dir = std::path::absolute(&run_dir).map_err(|e| format!("{run_dir}: {e}"))?;
@@ -90,7 +117,11 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
             Err("start needs --exe, --game-root and --entry".into())
         }
         "press" if o.line.is_none() => Err("press needs --line".into()),
-        "wait" if o.pattern.is_none() && o.min_draws.is_none() => Err("wait needs --pattern or --min-draws".into()),
+        "peek" | "poke" if o.address.is_none() => Err(format!("{} needs --address", o.action)),
+        "poke" if o.bytes.is_none() => Err("poke needs --bytes".into()),
+        "wait" if o.pattern.is_none() && o.min_draws.is_none() && o.state.is_none() => {
+            Err("wait needs --pattern, --min-draws or --state".into())
+        }
         _ => Ok(o),
     }
 }
@@ -114,6 +145,10 @@ pub fn main(arguments: &[String]) -> i32 {
             "press" => press(&options),
             "shot" => shot(&options),
             "wait" => wait(&options),
+            "peek" => peek(&options),
+            "poke" => poke(&options),
+            "scan" => scan(&options),
+            "states" => states(&options),
             _ => stop(&options),
         });
     match result {
@@ -263,6 +298,9 @@ fn draws(line: &str) -> Option<f64> {
 }
 
 fn wait(o: &Options) -> Result<String, String> {
+    if let Some(state) = &o.state {
+        return wait_state(o, state);
+    }
     let (_, game) = game(&o.run_dir)?;
     // Read now, so a bad pattern fails at once instead of looking like a timeout.
     let pattern = o.pattern.as_deref().map(Pattern::new).transpose().map_err(|e| format!("bad --pattern: {e}"))?;
@@ -325,6 +363,328 @@ fn wait(o: &Options) -> Result<String, String> {
     }
 }
 
+/// The host address of guest address 0, from the SDK's line in the run's log.
+fn guest_base(run_dir: &Path) -> Result<u64, String> {
+    let log = fs::read_to_string(run_dir.join("run.log")).map_err(|_| "the run has no log yet")?;
+    let line = log.lines().find(|l| l.contains("Guest memory mapped at virtual base 0x"))
+        .ok_or("the log has no guest memory line yet")?;
+    let hex = line.split("virtual base 0x").nth(1).unwrap_or_default();
+    let hex: String = hex.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+    u64::from_str_radix(&hex, 16).map_err(|_| "the guest memory line is not readable".into())
+}
+
+fn number(text: &str) -> Result<u64, String> {
+    let t = text.trim();
+    match t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        Some(hex) => u64::from_str_radix(hex, 16),
+        None => t.parse(),
+    }
+    .map_err(|_| format!("{text} is not a number"))
+}
+
+fn memory(o: &Options) -> Result<(Process, u64, u64), String> {
+    let (id, _) = game(&o.run_dir)?;
+    let process = Process::open_memory(id).ok_or("the game's memory cannot be opened")?;
+    let address = number(o.address.as_deref().unwrap_or_default())?;
+    if address > 0xFFFF_FFFF {
+        return Err("a guest address is 32 bits".into());
+    }
+    Ok((process, guest_base(&o.run_dir)?, address))
+}
+
+/// Guest memory: to a file, or as hex lines of 16 bytes. Unreadable pages of a file read come out as
+/// zeros and are counted.
+fn peek(o: &Options) -> Result<String, String> {
+    let (process, base, address) = memory(o)?;
+    let length = number(o.length.as_deref().unwrap_or("16"))? as usize;
+    let mut bytes = vec![0u8; length];
+    let mut unreadable = 0;
+    const PAGE: usize = 4096;
+    let mut at = 0;
+    while at < length {
+        let end = (((address as usize + at) / PAGE + 1) * PAGE - address as usize).min(length);
+        if !process.read(base + address + at as u64, &mut bytes[at..end]) {
+            unreadable += end - at;
+        }
+        at = end;
+    }
+    if let Some(out) = &o.out {
+        fs::write(out, &bytes).map_err(|e| format!("{out}: {e}"))?;
+        return Ok(format!("wrote {length} bytes to {out}, {unreadable} unreadable"));
+    }
+    if unreadable > 0 {
+        return Err(format!("{unreadable} of {length} bytes are not readable"));
+    }
+    let mut text = String::new();
+    for (i, row) in bytes.chunks(16).enumerate() {
+        text += &format!("{:08X}:", address as usize + i * 16);
+        for b in row {
+            text += &format!(" {b:02X}");
+        }
+        text.push('\n');
+    }
+    Ok(text.trim_end().into())
+}
+
+/// Writes hex bytes (big-endian, as the guest stores them) at a guest address.
+fn poke(o: &Options) -> Result<String, String> {
+    let (process, base, address) = memory(o)?;
+    let hex: String = o.bytes.as_deref().unwrap_or_default().chars().filter(|c| !c.is_whitespace()).collect();
+    if hex.is_empty() || !hex.len().is_multiple_of(2) {
+        return Err("--bytes needs whole hex bytes".into());
+    }
+    let data = (0..hex.len()).step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| format!("{hex} is not hex")))
+        .collect::<Result<Vec<_>, _>>()?;
+    if !process.write(base + address, &data) {
+        return Err("the game's memory could not be written there".into());
+    }
+    Ok(format!("wrote {} bytes at 0x{address:08X}", data.len()))
+}
+
+/// The guest ranges a scan reads: the virtual heaps, the image and physical memory.
+const SCAN_RANGES: [(u64, u64); 3] = [(0, 0x8000_0000), (0x8200_0000, 0x9000_0000), (0xA000_0000, 0x1_0000_0000)];
+
+/// What a scan keeps: floats near a value, in a range, or compared with the earlier scan's value.
+struct Filter {
+    near: Option<(f32, f32)>,
+    range: Option<(f32, f32)>,
+    compare: Option<String>,
+}
+
+impl Filter {
+    fn keeps(&self, now: f32, before: Option<f32>) -> bool {
+        if !now.is_finite() {
+            return false;
+        }
+        if self.near.is_some_and(|(v, t)| (now - v).abs() > t) || self.range.is_some_and(|(a, b)| now < a || now > b) {
+            return false;
+        }
+        match (self.compare.as_deref(), before) {
+            (Some("less"), Some(b)) => now < b,
+            (Some("greater"), Some(b)) => now > b,
+            (Some("same"), Some(b)) => now == b,
+            (Some("changed"), Some(b)) => now != b,
+            _ => true,
+        }
+    }
+}
+
+/// A scan's hits as (guest address, value) pairs, 8 bytes each.
+fn read_hits(path: &str) -> Result<Vec<(u32, f32)>, String> {
+    let bytes = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    Ok(bytes.as_chunks::<8>().0.iter().map(|c| {
+        (u32::from_le_bytes([c[0], c[1], c[2], c[3]]), f32::from_le_bytes([c[4], c[5], c[6], c[7]]))
+    }).collect())
+}
+
+/// Big-endian floats in all guest memory (--float or --range needed), or at the hits of an earlier
+/// scan (--within), compared with their values then (--compare). The hits are saved for the next.
+fn scan(o: &Options) -> Result<String, String> {
+    if let Some(range) = &o.word {
+        return find_words(o, range);
+    }
+    let (id, _) = game(&o.run_dir)?;
+    let process = Process::open_memory(id).ok_or("the game's memory cannot be opened")?;
+    let base = guest_base(&o.run_dir)?;
+    let range = o.range.as_deref().map(|r| {
+        let (a, b) = r.split_once(':').ok_or("--range is min:max")?;
+        Ok::<_, String>((a.parse().map_err(|_| "--range is min:max")?, b.parse().map_err(|_| "--range is min:max")?))
+    }).transpose()?;
+    let filter = Filter {
+        near: o.float.map(|v| (v as f32, o.tolerance.unwrap_or(0.01) as f32)),
+        range,
+        compare: o.compare.clone(),
+    };
+    if let Some(c) = &filter.compare {
+        if o.within.is_none() || !["less", "greater", "same", "changed"].contains(&c.as_str()) {
+            return Err("--compare is less, greater, same or changed, with --within".into());
+        }
+    }
+    let mut hits = Vec::new();
+    if let Some(within) = &o.within {
+        for (address, before) in read_hits(within)? {
+            let mut bytes = [0u8; 4];
+            if process.read(base + address as u64, &mut bytes) {
+                let now = f32::from_be_bytes(bytes);
+                if filter.keeps(now, Some(before)) {
+                    hits.push((address, now));
+                }
+            }
+        }
+    } else {
+        if filter.near.is_none() && filter.range.is_none() {
+            return Err("a scan of all memory needs --float or --range".into());
+        }
+        const CHUNK: u64 = 0x10000;
+        let mut chunk = vec![0u8; CHUNK as usize];
+        for (from, to) in SCAN_RANGES {
+            let mut at = from;
+            while at < to {
+                if process.read(base + at, &mut chunk) {
+                    for i in (0..CHUNK as usize).step_by(4) {
+                        let bytes = [chunk[i], chunk[i + 1], chunk[i + 2], chunk[i + 3]];
+                        let now = f32::from_be_bytes(bytes);
+                        if bytes != [0; 4] && filter.keeps(now, None) {
+                            hits.push(((at + i as u64) as u32, now));
+                        }
+                    }
+                }
+                at += CHUNK;
+            }
+        }
+    }
+    let save = o.out.clone().unwrap_or_else(|| o.run_dir.join("scan.bin").display().to_string());
+    let bytes: Vec<u8> = hits.iter().flat_map(|(a, v)| a.to_le_bytes().into_iter().chain(v.to_le_bytes())).collect();
+    fs::write(&save, bytes).map_err(|e| format!("{save}: {e}"))?;
+    let shown: String = hits.iter().take(30).map(|(a, v)| format!("\n{a:08X} {v}")).collect();
+    Ok(format!("{} hits, saved to {save}{shown}", hits.len()))
+}
+
+/// Big-endian words between two values (pointers into an object, usually) in all guest memory.
+fn find_words(o: &Options, range: &str) -> Result<String, String> {
+    let (id, _) = game(&o.run_dir)?;
+    let process = Process::open_memory(id).ok_or("the game's memory cannot be opened")?;
+    let base = guest_base(&o.run_dir)?;
+    let (a, b) = range.split_once(':').ok_or("--word is min:max")?;
+    let (low, high) = (number(a)? as u32, number(b)? as u32);
+    let mut hits = Vec::new();
+    const CHUNK: u64 = 0x10000;
+    let mut chunk = vec![0u8; CHUNK as usize];
+    for (from, to) in SCAN_RANGES {
+        let mut at = from;
+        while at < to {
+            if process.read(base + at, &mut chunk) {
+                for i in (0..CHUNK as usize).step_by(4) {
+                    let word = u32::from_be_bytes([chunk[i], chunk[i + 1], chunk[i + 2], chunk[i + 3]]);
+                    if (low..=high).contains(&word) {
+                        hits.push(format!("{:08X} -> {word:08X}", at + i as u64));
+                    }
+                }
+            }
+            at += CHUNK;
+        }
+    }
+    let shown = hits.iter().take(200).cloned().collect::<Vec<_>>().join("\n");
+    Ok(format!("{} words\n{shown}", hits.len()))
+}
+
+/// Where the campaign keeps its loaded scripts (Yeti.big's compiled mission scripts).
+const SCRIPT_RANGE: (u64, u64) = (0x4000_0000, 0x5000_0000);
+
+/// The trace operation that opens a script block in the campaign's script code: its first word
+/// once converted, and the same as loaded from Yeti.big (little-endian).
+const TRACE_OP: [u8; 4] = [0xE0, 0x0D, 0x0F, 0x1C];
+
+/// A script block and whether it has run: the engine converts a block's operands to big-endian the
+/// first time it runs it, so its trace text reads "[Script][State] ..." from then on and has each
+/// 4 bytes reversed before.
+#[derive(Debug, PartialEq)]
+pub struct ScriptState {
+    pub address: u32,
+    pub name: String,
+    pub entered: bool,
+}
+
+/// The name in a block's trace text: "[Script][State]", from either byte order.
+fn state_name(text: &[u8]) -> Option<(String, bool)> {
+    let readable = |b: &[u8]| b.starts_with(b"[") && b.iter().take(4).all(|c| c.is_ascii_graphic());
+    let (bytes, entered) = if text.starts_with(b"[") {
+        (text.to_vec(), true)
+    } else if text.get(..4) == Some(b"ZTB[") || text.get(3) == Some(&b'[') {
+        (text.chunks(4).flat_map(|c| c.iter().rev().copied()).collect(), false)
+    } else {
+        return None;
+    };
+    if !readable(&bytes) {
+        return None;
+    }
+    let end = bytes.windows(2).position(|w| w == b"][")?;
+    let close = bytes[end + 2..].iter().position(|&c| c == b']')? + end + 2;
+    let name = &bytes[..=close];
+    name.iter().all(|c| c.is_ascii_graphic()).then(|| (String::from_utf8_lossy(name).into_owned(), entered))
+}
+
+/// Every script block in guest memory with a trace text, in address order.
+pub fn script_states(process: &Process, base: u64) -> Vec<ScriptState> {
+    let mut found = Vec::new();
+    const CHUNK: u64 = 0x10000;
+    const OVERLAP: usize = 128;
+    let mut chunk = vec![0u8; CHUNK as usize + OVERLAP];
+    let mut at = SCRIPT_RANGE.0;
+    while at < SCRIPT_RANGE.1 {
+        let whole = process.read(base + at, &mut chunk);
+        let have = if whole { chunk.len() } else if process.read(base + at, &mut chunk[..CHUNK as usize]) { CHUNK as usize } else { 0 };
+        let mut i = 0;
+        while i + 8 < have.min(CHUNK as usize + 8) && i < CHUNK as usize {
+            let op = &chunk[i..i + 4];
+            if op == TRACE_OP || op == [0x1C, 0x0F, 0x0D, 0xE0] {
+                if let Some((name, entered)) = state_name(&chunk[i + 8..have]) {
+                    found.push(ScriptState { address: (at as usize + i) as u32, name, entered });
+                }
+            }
+            i += 4;
+        }
+        at += CHUNK;
+    }
+    found
+}
+
+/// The script states in the game's memory, entered or not.
+fn states(o: &Options) -> Result<String, String> {
+    let (id, _) = game(&o.run_dir)?;
+    let process = Process::open_memory(id).ok_or("the game's memory cannot be opened")?;
+    let base = guest_base(&o.run_dir)?;
+    let pattern = o.pattern.as_deref().map(Pattern::new).transpose().map_err(|e| format!("bad --pattern: {e}"))?;
+    let mut lines = Vec::new();
+    for s in script_states(&process, base) {
+        if pattern.as_ref().is_none_or(|p| p.is_match(&s.name)) {
+            lines.push(format!("{:08X} {} {}", s.address, if s.entered { "entered" } else { "-      " }, s.name));
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Until a script state matching the pattern has been entered (at once if one already was).
+fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
+    let (id, game) = game(&o.run_dir)?;
+    let pattern = Pattern::new(pattern).map_err(|e| format!("bad --state: {e}"))?;
+    let process = Process::open_memory(id).ok_or("the game's memory cannot be opened")?;
+    let base = guest_base(&o.run_dir)?;
+    let clock = Instant::now();
+    // Scripts load with their mission: scan again until a matching state exists.
+    let mut watched = Vec::new();
+    while watched.is_empty() {
+        watched = script_states(&process, base).into_iter().filter(|s| pattern.is_match(&s.name)).collect::<Vec<_>>();
+        if let Some(s) = watched.iter().find(|s| s.entered) {
+            return Ok(format!("{:.1} s: {} (already)", clock.elapsed().as_secs_f64(), s.name));
+        }
+        if !game.running() {
+            return Err("the game exited while waiting".into());
+        }
+        if clock.elapsed() >= Duration::from_secs(o.timeout) {
+            return Err(format!("no state matched in {} s", o.timeout));
+        }
+    }
+    loop {
+        for s in &watched {
+            let mut text = [0u8; 96];
+            if process.read(base + s.address as u64 + 8, &mut text) {
+                if let Some((name, true)) = state_name(&text) {
+                    return Ok(format!("{:.1} s: {name}", clock.elapsed().as_secs_f64()));
+                }
+            }
+        }
+        if !game.running() {
+            return Err("the game exited while waiting".into());
+        }
+        if clock.elapsed() >= Duration::from_secs(o.timeout) {
+            return Err(format!("not entered in {} s", o.timeout));
+        }
+        std::thread::sleep(Duration::from_millis(100)); // polling the game's memory
+    }
+}
+
 fn stop(o: &Options) -> Result<String, String> {
     let (_, game) = game(&o.run_dir)?;
     if !game.kill() {
@@ -355,6 +715,17 @@ mod tests {
         assert!(parse(&args(&["wait", "--run-dir", "r", "--timeout", "x", "--pattern", "a"])).is_err());
         assert!(parse(&args(&["jump", "--run-dir", "r"])).is_err());
         assert!(parse(&args(&["stop"])).is_err());
+    }
+
+    #[test]
+    fn reads_script_state_names() {
+        let entered = b"[BTZ_Tuto_Obj_1][Obj1_start] SHOOT FROM COVER\0";
+        assert_eq!(state_name(entered), Some(("[BTZ_Tuto_Obj_1][Obj1_start]".into(), true)));
+        // Not run yet: each 4 bytes reversed.
+        let loaded: Vec<u8> = entered.chunks(4).flat_map(|c| c.iter().rev().copied()).collect();
+        assert_eq!(state_name(&loaded), Some(("[BTZ_Tuto_Obj_1][Obj1_start]".into(), false)));
+        assert_eq!(state_name(b"\x01\x02\x03\x04"), None);
+        assert_eq!(state_name(b"[only one]"), None);
     }
 
     #[test]
