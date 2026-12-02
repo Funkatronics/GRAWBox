@@ -233,10 +233,10 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 fn start(o: &Options) -> Result<String, String> {
-    // The game starts in the run folder: relative paths must not reach it.
     if game(&o.run_dir).is_ok() {
         return Err("a game started here is still running: live stop first".into());
     }
+    // The game starts in the run folder: relative paths must not reach it.
     let game_root = existing(o.game_root.as_deref().unwrap_or_default())?;
     let exe = existing(o.exe.as_deref().unwrap_or_default())?;
     let user = o.run_dir.join("user");
@@ -411,8 +411,8 @@ fn wait(o: &Options) -> Result<String, String> {
     }
 }
 
-/// The host address of guest address 0, from the SDK's line in the run's log (the last one, should
-/// the log hold more than one run).
+/// The host address of guest address 0, from the SDK's line in the run's log (start keeps run.log
+/// to one run; the last line in its first MB is taken).
 fn guest_base(run_dir: &Path) -> Result<u64, String> {
     // The SDK writes the line while it starts: only the log's start is read, not a long run's all.
     let mut bytes = Vec::new();
@@ -580,12 +580,18 @@ fn scan(o: &Options) -> Result<String, String> {
     if let Some(range) = &o.word {
         return find_words(o, range);
     }
+    if o.float.is_some_and(|v| !v.is_finite()) || o.tolerance.is_some_and(|t| !t.is_finite() || t < 0.0) {
+        return Err("--float and --tolerance take finite numbers (--tolerance not below 0)".into());
+    }
     let (id, _) = game(&o.run_dir)?;
     let process = Process::open_memory(id, false).ok_or("the game's memory cannot be opened")?;
     let base = guest_base(&o.run_dir)?;
     let pair = |name: &str, r: &str| {
         let (a, b) = r.split_once(':').ok_or(format!("{name} is min:max"))?;
         let (a, b): (f32, f32) = (a.parse().map_err(|_| format!("{name} is min:max"))?, b.parse().map_err(|_| format!("{name} is min:max"))?);
+        if !a.is_finite() || !b.is_finite() {
+            return Err(format!("{name} takes finite numbers"));
+        }
         if a > b {
             return Err(format!("{name}: {a} is more than {b}"));
         }
@@ -735,8 +741,9 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
 /// Where the campaign keeps its loaded scripts (Yeti.big's compiled mission scripts).
 const SCRIPT_RANGE: (u64, u64) = (0x4000_0000, 0x5000_0000);
 
-/// The trace operation that opens a script block in the campaign's script code: its first word
-/// once converted, and the same as loaded from Yeti.big (little-endian).
+/// The trace operation that opens a script block in the campaign's script code, in guest memory.
+/// Blocks found so far had it in this order whether run or not; the reversed order (as Yeti.big
+/// stores words) is matched too in case a block keeps it.
 const TRACE_OP: [u8; 4] = [0xE0, 0x0D, 0x0F, 0x1C];
 
 /// A script block and whether it has run: the engine converts a block's operands to big-endian the

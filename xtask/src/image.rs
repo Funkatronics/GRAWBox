@@ -17,17 +17,25 @@ List the strings of a dumped image with their guest addresses.
 pub fn strings(image: &[u8], min: usize) -> Vec<(usize, String)> {
     let mut found = Vec::new();
     let mut start = None;
+    // A run cut by a byte that is neither printable nor zero is broken: nothing counts until the
+    // next zero, so its printable rest is not a string of its own. Such a byte before a run (a
+    // length, say) is fine.
+    let mut broken = false;
     for (i, &b) in image.iter().chain(std::iter::once(&0)).enumerate() {
         let printable = (0x20..0x7F).contains(&b) || matches!(b, b'\t' | b'\n' | b'\r');
-        match (printable, start) {
-            (true, None) => start = Some(i),
-            (false, Some(s)) => {
-                if i - s >= min && b == 0 {
+        if b == 0 {
+            if let Some(s) = start.take() {
+                if !broken && i - s >= min {
                     found.push((s, String::from_utf8_lossy(&image[s..i]).into_owned()));
                 }
-                start = None;
             }
-            _ => {}
+            broken = false;
+        } else if !printable {
+            if start.take().is_some() {
+                broken = true;
+            }
+        } else if start.is_none() && !broken {
+            start = Some(i);
         }
     }
     found
@@ -84,5 +92,7 @@ mod tests {
         let found = strings(image, 5);
         assert_eq!(found, [(1, "abcdef".into()), (11, "hello world".into()), (25, "abcde".into())]);
         assert_eq!(strings(b"\x01load %s\n\0", 5), [(1, "load %s\n".into())]);
+        // A string cut by a stray byte is skipped whole, not listed from the middle.
+        assert_eq!(strings(b"abc\x80defgh\0ijklm\0", 5), [(10, "ijklm".into())]);
     }
 }
