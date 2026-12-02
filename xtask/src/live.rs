@@ -21,6 +21,7 @@ Run a game build step by step: start it, look at a capture, send a press, repeat
     cargo xtask live shot --run-dir <folder> [--name <file name>]    prints the capture's path
     cargo xtask live wait --run-dir <folder> [--pattern <regex>] [--min-draws <n>] [--state <regex>] [--timeout 120]
     cargo xtask live peek --run-dir <folder> --address <guest address> [--length 16] [--out <file>]
+                          (--length up to 0x10000, or 0x10000000 with --out)
     cargo xtask live poke --run-dir <folder> --address <guest address> --bytes <hex>
     cargo xtask live scan --run-dir <folder> [--float <value> [--tolerance 0.01]] [--range min:max]
                           [--within <earlier scan> [--compare less|greater|same|changed]] [--out <file>]
@@ -123,6 +124,9 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
         "wait" if o.pattern.is_none() && o.min_draws.is_none() && o.state.is_none() => {
             Err("wait needs --pattern, --min-draws or --state".into())
         }
+        "wait" if o.state.is_some() && (o.pattern.is_some() || o.min_draws.is_some()) => {
+            Err("wait --state reads the game's memory, not the log: no --pattern or --min-draws with it".into())
+        }
         _ => Ok(o),
     }
 }
@@ -210,6 +214,13 @@ fn start(o: &Options) -> Result<String, String> {
     }
     let pad = o.run_dir.join("pad-live.txt");
     fs::write(&pad, "").map_err(|e| format!("{}: {e}", pad.display()))?;
+    // The SDK adds to an existing log: keep the last run's aside, so this run's lines (its guest
+    // memory base above all) are the only ones in run.log.
+    let log = o.run_dir.join("run.log");
+    if log.exists() {
+        let previous = o.run_dir.join("run.previous.log");
+        fs::rename(&log, &previous).map_err(|e| format!("{}: {e}", log.display()))?;
+    }
     let cache = match &o.cache_root {
         Some(c) => std::path::absolute(c).map_err(|e| format!("{c}: {e}"))?,
         None => o.run_dir.join("cache"),
@@ -364,10 +375,11 @@ fn wait(o: &Options) -> Result<String, String> {
     }
 }
 
-/// The host address of guest address 0, from the SDK's line in the run's log.
+/// The host address of guest address 0, from the SDK's line in the run's log (the last one, should
+/// the log hold more than one run).
 fn guest_base(run_dir: &Path) -> Result<u64, String> {
     let log = fs::read_to_string(run_dir.join("run.log")).map_err(|_| "the run has no log yet")?;
-    let line = log.lines().find(|l| l.contains("Guest memory mapped at virtual base 0x"))
+    let line = log.lines().rev().find(|l| l.contains("Guest memory mapped at virtual base 0x"))
         .ok_or("the log has no guest memory line yet")?;
     let hex = line.split("virtual base 0x").nth(1).unwrap_or_default();
     let hex: String = hex.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
@@ -399,6 +411,11 @@ fn memory(o: &Options, length: u64) -> Result<(Process, u64, u64), String> {
 /// zeros and are counted.
 fn peek(o: &Options) -> Result<String, String> {
     let length = number(o.length.as_deref().unwrap_or("16"))?;
+    // Printed as hex, a few pages at most; to a file, up to 256 MB at a time.
+    let most: u64 = if o.out.is_some() { 0x1000_0000 } else { 0x1_0000 };
+    if length > most {
+        return Err(format!("--length is at most 0x{most:X}{}", if o.out.is_some() { "" } else { " without --out" }));
+    }
     let (process, base, address) = memory(o, length)?;
     let length = length as usize;
     let mut bytes = vec![0u8; length];
@@ -534,35 +551,77 @@ fn scan(o: &Options) -> Result<String, String> {
             return Err("--compare is less, greater, same or changed, with --within".into());
         }
     }
-    let mut hits = Vec::new();
-    if let Some(within) = &o.within {
-        for (address, before) in read_hits(within)? {
+    if o.within.is_none() && filter.near.is_none() && filter.range.is_none() {
+        return Err("a scan of all memory needs --float or --range".into());
+    }
+    // Read before the file is made, as --within and --out may name the same file.
+    let earlier = o.within.as_deref().map(read_hits).transpose()?;
+    let save = o.out.clone().unwrap_or_else(|| o.run_dir.join("scan.bin").display().to_string());
+    let mut hits = Hits::create(&save)?;
+    if let Some(earlier) = earlier {
+        for (address, before) in earlier {
             let mut bytes = [0u8; 4];
             if process.read(base + address as u64, &mut bytes) {
                 let now = f32::from_be_bytes(bytes);
                 if filter.keeps(now, Some(before)) {
-                    hits.push((address, now));
+                    hits.add(address, now);
                 }
             }
         }
     } else {
-        if filter.near.is_none() && filter.range.is_none() {
-            return Err("a scan of all memory needs --float or --range".into());
-        }
+        // Zero words are most of memory: kept only when a value near 0 was asked for.
+        let zeros = filter.near.is_some_and(|(v, t)| v.abs() <= t);
         each_readable(&process, base, 0, GUEST_END, |at, chunk| {
             for (i, bytes) in chunk.as_chunks::<4>().0.iter().enumerate() {
                 let now = f32::from_be_bytes(*bytes);
-                if *bytes != [0; 4] && filter.keeps(now, None) {
-                    hits.push(((at + 4 * i as u64) as u32, now));
+                if (zeros || *bytes != [0; 4]) && filter.keeps(now, None) {
+                    hits.add((at + 4 * i as u64) as u32, now);
                 }
             }
         });
     }
-    let save = o.out.clone().unwrap_or_else(|| o.run_dir.join("scan.bin").display().to_string());
-    let bytes: Vec<u8> = hits.iter().flat_map(|(a, v)| a.to_le_bytes().into_iter().chain(v.to_le_bytes())).collect();
-    fs::write(&save, bytes).map_err(|e| format!("{save}: {e}"))?;
-    let shown: String = hits.iter().take(30).map(|(a, v)| format!("\n{a:08X} {v}")).collect();
-    Ok(format!("{} hits, saved to {save}{shown}", hits.len()))
+    let (count, shown) = hits.finish()?;
+    Ok(format!("{count} hits, saved to {save}{shown}"))
+}
+
+/// A scan's hits, written to its file as they are found (a wide scan finds hundreds of millions),
+/// with the first few kept to print.
+struct Hits {
+    file: std::io::BufWriter<fs::File>,
+    path: String,
+    count: u64,
+    shown: String,
+    error: Option<String>,
+}
+
+impl Hits {
+    fn create(path: &str) -> Result<Hits, String> {
+        let file = fs::File::create(path).map_err(|e| format!("{path}: {e}"))?;
+        Ok(Hits { file: std::io::BufWriter::new(file), path: path.into(), count: 0, shown: String::new(), error: None })
+    }
+
+    fn add(&mut self, address: u32, value: f32) {
+        if self.count < 30 {
+            self.shown += &format!("\n{address:08X} {value}");
+        }
+        self.count += 1;
+        let mut record = [0u8; 8];
+        record[..4].copy_from_slice(&address.to_le_bytes());
+        record[4..].copy_from_slice(&value.to_le_bytes());
+        if self.error.is_none() {
+            if let Err(e) = self.file.write_all(&record) {
+                self.error = Some(format!("{}: {e}", self.path));
+            }
+        }
+    }
+
+    fn finish(mut self) -> Result<(u64, String), String> {
+        if let Some(e) = self.error.take() {
+            return Err(e);
+        }
+        self.file.flush().map_err(|e| format!("{}: {e}", self.path))?;
+        Ok((self.count, self.shown))
+    }
 }
 
 /// Big-endian words between two values (pointers into an object, usually) in all guest memory, as
@@ -575,21 +634,36 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
     let process = Process::open_memory(id).ok_or("the game's memory cannot be opened")?;
     let base = guest_base(&o.run_dir)?;
     let (a, b) = range.split_once(':').ok_or("--word is min:max")?;
-    let (low, high) = (number(a)? as u32, number(b)? as u32);
-    let mut hits = Vec::new();
+    let bound = |text: &str| u32::try_from(number(text)?).map_err(|_| format!("--word: {text} is more than 32 bits"));
+    let (low, high) = (bound(a)?, bound(b)?);
+    let mut out = o.out.as_deref()
+        .map(|path| fs::File::create(path).map(std::io::BufWriter::new).map_err(|e| format!("{path}: {e}")))
+        .transpose()?;
+    let (mut count, mut shown, mut error) = (0u64, Vec::new(), None);
     each_readable(&process, base, 0, GUEST_END, |at, chunk| {
         for (i, bytes) in chunk.as_chunks::<4>().0.iter().enumerate() {
             let word = u32::from_be_bytes(*bytes);
             if (low..=high).contains(&word) {
-                hits.push(format!("{:08X} -> {word:08X}", at + 4 * i as u64));
+                let line = format!("{:08X} -> {word:08X}", at + 4 * i as u64);
+                if let Some(file) = out.as_mut() {
+                    if let Err(e) = writeln!(file, "{line}") {
+                        error.get_or_insert(e.to_string());
+                    }
+                }
+                if shown.len() < 200 {
+                    shown.push(line);
+                }
+                count += 1;
             }
         }
     });
-    if let Some(out) = &o.out {
-        fs::write(out, hits.join("\n") + "\n").map_err(|e| format!("{out}: {e}"))?;
+    if let Some(mut file) = out {
+        if let Some(e) = error {
+            return Err(format!("--out: {e}"));
+        }
+        file.flush().map_err(|e| format!("--out: {e}"))?;
     }
-    let shown = hits.iter().take(200).cloned().collect::<Vec<_>>().join("\n");
-    Ok(format!("{} words\n{shown}", hits.len()))
+    Ok(format!("{count} words\n{}", shown.join("\n")))
 }
 
 /// Where the campaign keeps its loaded scripts (Yeti.big's compiled mission scripts).
@@ -629,7 +703,25 @@ fn state_name(text: &[u8]) -> Option<(String, bool)> {
 }
 
 /// Bytes of trace text read for a state's name, by both `states` and `wait --state`.
-const NAME_BYTES: usize = 128;
+const NAME_BYTES: usize = 256;
+
+/// Up to NAME_BYTES of a state's trace text (from the block's operation at `address`), page by
+/// page: the text may end just before a page that cannot be read.
+fn trace_text(process: &Process, base: u64, address: u64) -> Vec<u8> {
+    const PAGE: u64 = 0x1000;
+    let mut text = Vec::with_capacity(NAME_BYTES);
+    let mut at = address + 8;
+    while text.len() < NAME_BYTES {
+        let n = (PAGE - at % PAGE).min((NAME_BYTES - text.len()) as u64) as usize;
+        let mut piece = vec![0u8; n];
+        if !process.read(base + at, &mut piece) {
+            break;
+        }
+        text.extend_from_slice(&piece);
+        at += n as u64;
+    }
+    text
+}
 
 /// Every script block in guest memory with a trace text, in address order.
 pub fn script_states(process: &Process, base: u64) -> Vec<ScriptState> {
@@ -641,11 +733,8 @@ pub fn script_states(process: &Process, base: u64) -> Vec<ScriptState> {
             }
             let address = at + 4 * i as u64;
             // Read again on its own: the text can run past this piece.
-            let mut text = [0u8; NAME_BYTES];
-            if process.read(base + address + 8, &mut text) {
-                if let Some((name, entered)) = state_name(&text) {
-                    found.push(ScriptState { address: address as u32, name, entered });
-                }
+            if let Some((name, entered)) = state_name(&trace_text(process, base, address)) {
+                found.push(ScriptState { address: address as u32, name, entered });
             }
         }
     });
@@ -672,10 +761,21 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
     let (id, game) = game(&o.run_dir)?;
     let pattern = Pattern::new(pattern).map_err(|e| format!("bad --state: {e}"))?;
     let process = Process::open_memory(id).ok_or("the game's memory cannot be opened")?;
-    let base = guest_base(&o.run_dir)?;
     let clock = Instant::now();
-    // The matching blocks are read every 100 ms. Memory is scanned again every few seconds, as
-    // scripts load with their mission and may be read in at one place before they settle at another.
+    // Straight after start the log may not have the guest memory line yet.
+    let base = loop {
+        match guest_base(&o.run_dir) {
+            Ok(base) => break base,
+            Err(_) if game.running() && clock.elapsed() < Duration::from_secs(o.timeout) => {
+                std::thread::sleep(Duration::from_millis(250)); // polling the log
+            }
+            Err(e) if game.running() => return Err(format!("{e} after {} s", o.timeout)),
+            Err(_) => return Err("the game exited while waiting".into()),
+        }
+    };
+    // The matching blocks are read every 100 ms, and memory is scanned again every few seconds:
+    // scripts load with their mission, and in one fresh run polling only the blocks found by the
+    // first scan never saw a state that `states` showed as entered (why is not known).
     const RESCAN: Duration = Duration::from_secs(3);
     let mut watched: Vec<ScriptState> = Vec::new();
     let mut scanned: Option<Instant> = None;
@@ -691,11 +791,9 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
             first = false;
         }
         for s in &watched {
-            let mut text = [0u8; NAME_BYTES];
-            if process.read(base + s.address as u64 + 8, &mut text) {
-                if let Some((name, true)) = state_name(&text).filter(|(n, _)| pattern.is_match(n)) {
-                    return Ok(format!("{:.1} s: {name}", clock.elapsed().as_secs_f64()));
-                }
+            let text = trace_text(&process, base, s.address as u64);
+            if let Some((name, true)) = state_name(&text).filter(|(n, _)| pattern.is_match(n)) {
+                return Ok(format!("{:.1} s: {name}", clock.elapsed().as_secs_f64()));
             }
         }
         if !game.running() {
@@ -746,11 +844,11 @@ mod tests {
 
     #[test]
     fn reads_script_state_names() {
-        let entered = b"[BTZ_Tuto_Obj_1][Obj1_start] SHOOT FROM COVER\0";
-        assert_eq!(state_name(entered), Some(("[BTZ_Tuto_Obj_1][Obj1_start]".into(), true)));
+        let entered = b"[Script_A][State_1] a comment\0";
+        assert_eq!(state_name(entered), Some(("[Script_A][State_1]".into(), true)));
         // Not run yet: each 4 bytes reversed.
         let loaded: Vec<u8> = entered.chunks(4).flat_map(|c| c.iter().rev().copied()).collect();
-        assert_eq!(state_name(&loaded), Some(("[BTZ_Tuto_Obj_1][Obj1_start]".into(), false)));
+        assert_eq!(state_name(&loaded), Some(("[Script_A][State_1]".into(), false)));
         assert_eq!(state_name(b"\x01\x02\x03\x04"), None);
         assert_eq!(state_name(b"[only one]"), None);
     }
