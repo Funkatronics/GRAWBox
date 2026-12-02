@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index ada2b8f..f4d076c 100644
+index ada2b8f..4c09ee1 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -234,10 +234,6 @@ if(NOT COMMAND find_host_package)
@@ -51,7 +51,7 @@ index ada2b8f..f4d076c 100644
 -configure_file(${GLSLANG_CHANGES_FILE} "${CMAKE_CURRENT_BINARY_DIR}/CHANGES.md") # Required to re-run cmake on version change
 +# The version is the first well-formed version-and-date line of CHANGES.md, as
 +# build_info.py reads it; done here so the build does not need Python.
-+file(STRINGS ${GLSLANG_CHANGES_FILE} GLSLANG_CHANGES_LINES REGEX "^#* +[0-9]")
++file(STRINGS ${GLSLANG_CHANGES_FILE} GLSLANG_CHANGES_LINES ENCODING UTF-8 REGEX "^#* +[0-9]")
 +set(GLSLANG_VERSION_LINE_REGEX
 +    "^#* +([0-9]+)\\.([0-9]+)\\.([0-9]+)(-[A-Za-z0-9_]+)? ([0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])? *$")
 +set(GLSLANG_VERSION_MAJOR "")
