@@ -210,6 +210,19 @@ fn game(run_dir: &Path) -> Result<(u32, Process), String> {
     }
 }
 
+/// The game, opened to read its memory (and write it, with `write`). The start time is checked on
+/// this same handle, so a process that took over the id after the game exited is never touched.
+fn game_memory(run_dir: &Path, write: bool) -> Result<Process, String> {
+    let (id, _) = game(run_dir)?;
+    let text = fs::read_to_string(run_dir.join("pid.txt")).map_err(|_| "no game started in this run folder")?;
+    let started: Option<u64> = text.split_whitespace().nth(1).and_then(|p| p.parse().ok());
+    match Process::open_memory(id, write) {
+        Some(p) if p.running() && p.start_time() == started && started.is_some() => Ok(p),
+        Some(_) => Err("the game is no longer running".into()),
+        None => Err("the game's memory cannot be opened".into()),
+    }
+}
+
 fn existing(path: &str) -> Result<PathBuf, String> {
     let p = std::path::absolute(path).map_err(|e| format!("{path}: {e}"))?;
     if !p.exists() {
@@ -422,8 +435,12 @@ fn guest_base(run_dir: &Path) -> Result<u64, String> {
     let log = String::from_utf8_lossy(&bytes);
     let line = log.lines().rev().find(|l| l.contains("Guest memory mapped at virtual base 0x"))
         .ok_or("the log has no guest memory line yet")?;
-    let hex = line.split("virtual base 0x").nth(1).unwrap_or_default();
-    let hex: String = hex.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+    let rest = line.split("virtual base 0x").nth(1).unwrap_or_default();
+    let hex: String = rest.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
+    // The line goes on after the number: a line cut where the read stopped has nothing after it.
+    if rest.len() == hex.len() {
+        return Err("the guest memory line is not complete".into());
+    }
     u64::from_str_radix(&hex, 16).map_err(|_| "the guest memory line is not readable".into())
 }
 
@@ -440,8 +457,7 @@ pub fn number(text: &str) -> Result<u64, String> {
 /// The game's memory and the guest address asked for, checked to leave `length` bytes before the
 /// end of guest memory.
 fn memory(o: &Options, length: u64, write: bool) -> Result<(Process, u64, u64), String> {
-    let (id, _) = game(&o.run_dir)?;
-    let process = Process::open_memory(id, write).ok_or("the game's memory cannot be opened")?;
+    let process = game_memory(&o.run_dir, write)?;
     let address = number(o.address.as_deref().unwrap_or_default())?;
     if address.checked_add(length).is_none_or(|end| end > GUEST_END) {
         return Err("past the end of guest memory (32-bit addresses)".into());
@@ -569,7 +585,11 @@ const HITS_MAGIC: &[u8; 8] = b"GRAWHIT1";
 fn read_hits(path: &str) -> Result<Vec<(u32, f32)>, String> {
     let bytes = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     let bytes = bytes.strip_prefix(HITS_MAGIC).ok_or(format!("{path} is not a file of scan hits"))?;
-    Ok(bytes.as_chunks::<8>().0.iter().map(|c| {
+    let (records, rest) = bytes.as_chunks::<8>();
+    if !rest.is_empty() {
+        return Err(format!("{path} is cut short (its last hit is incomplete)"));
+    }
+    Ok(records.iter().map(|c| {
         (u32::from_le_bytes([c[0], c[1], c[2], c[3]]), f32::from_le_bytes([c[4], c[5], c[6], c[7]]))
     }).collect())
 }
@@ -583,8 +603,7 @@ fn scan(o: &Options) -> Result<String, String> {
     if o.float.is_some_and(|v| !v.is_finite()) || o.tolerance.is_some_and(|t| !t.is_finite() || t < 0.0) {
         return Err("--float and --tolerance take finite numbers (--tolerance not below 0)".into());
     }
-    let (id, _) = game(&o.run_dir)?;
-    let process = Process::open_memory(id, false).ok_or("the game's memory cannot be opened")?;
+    let process = game_memory(&o.run_dir, false)?;
     let base = guest_base(&o.run_dir)?;
     let pair = |name: &str, r: &str| {
         let (a, b) = r.split_once(':').ok_or(format!("{name} is min:max"))?;
@@ -685,10 +704,16 @@ impl Hits {
     }
 
     fn finish(mut self) -> Result<(u64, String), String> {
-        if let Some(e) = self.error.take() {
+        let result = match self.error.take() {
+            Some(e) => Err(e),
+            None => self.file.flush().map_err(|e| format!("{}: {e}", self.path)),
+        };
+        if let Err(e) = result {
+            // A file with only some of the hits must not pass for a whole one in the next scan.
+            drop(self.file);
+            let _ = fs::remove_file(&self.path);
             return Err(e);
         }
-        self.file.flush().map_err(|e| format!("{}: {e}", self.path))?;
         Ok((self.count, self.shown))
     }
 }
@@ -699,8 +724,7 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
     if o.within.is_some() || o.compare.is_some() || o.float.is_some() || o.range.is_some() || o.next.is_some() {
         return Err("--word lists words in all memory; it takes no --within, --compare, --float, --range or --next".into());
     }
-    let (id, _) = game(&o.run_dir)?;
-    let process = Process::open_memory(id, false).ok_or("the game's memory cannot be opened")?;
+    let process = game_memory(&o.run_dir, false)?;
     let base = guest_base(&o.run_dir)?;
     let (a, b) = range.split_once(':').ok_or("--word is min:max")?;
     let bound = |text: &str| u32::try_from(number(text)?).map_err(|_| format!("--word: {text} is more than 32 bits"));
@@ -817,8 +841,7 @@ pub fn script_states(process: &Process, base: u64) -> Vec<ScriptState> {
 
 /// The script states in the game's memory, entered or not.
 fn states(o: &Options) -> Result<String, String> {
-    let (id, _) = game(&o.run_dir)?;
-    let process = Process::open_memory(id, false).ok_or("the game's memory cannot be opened")?;
+    let process = game_memory(&o.run_dir, false)?;
     let base = guest_base(&o.run_dir)?;
     let pattern = o.pattern.as_deref().map(Pattern::new).transpose().map_err(|e| format!("bad --pattern: {e}"))?;
     let mut lines = Vec::new();
@@ -832,9 +855,9 @@ fn states(o: &Options) -> Result<String, String> {
 
 /// Until a script state matching the pattern has been entered (at once if one already was).
 fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
-    let (id, game) = game(&o.run_dir)?;
     let pattern = Pattern::new(pattern).map_err(|e| format!("bad --state: {e}"))?;
-    let process = Process::open_memory(id, false).ok_or("the game's memory cannot be opened")?;
+    let process = game_memory(&o.run_dir, false)?;
+    let game = &process;
     let clock = Instant::now();
     // Straight after start the log may not have the guest memory line yet.
     let base = loop {

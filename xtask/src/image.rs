@@ -62,6 +62,9 @@ pub fn strings_main(arguments: &[String]) -> i32 {
         }
         let path = path.ok_or("no image given")?;
         let image = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+        if base.checked_add(image.len() as u64).is_none_or(|end| end > 0x1_0000_0000) {
+            return Err("--base plus the image's length passes the end of guest memory".into());
+        }
         for (offset, text) in strings(&image, min) {
             if pattern.as_ref().is_none_or(|p| p.is_match(&text)) {
                 println!("0x{:08X} {}", base + offset as u64, text.escape_debug());
