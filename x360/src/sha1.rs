@@ -9,12 +9,7 @@ pub struct Sha1 {
 
 impl Sha1 {
     pub fn new() -> Self {
-        Self {
-            state: [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0],
-            block: [0; 64],
-            used: 0,
-            total: 0,
-        }
+        Self { state: [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0], block: [0; 64], used: 0, total: 0 }
     }
 
     pub fn update(&mut self, mut data: &[u8]) {
@@ -61,12 +56,7 @@ impl Sha1 {
                 40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
                 _ => (b ^ c ^ d, 0xCA62C1D6u32),
             };
-            let t = a
-                .rotate_left(5)
-                .wrapping_add(f)
-                .wrapping_add(e)
-                .wrapping_add(k)
-                .wrapping_add(wi);
+            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(wi);
             (e, d, c, b, a) = (d, c, b.rotate_left(30), a, t);
         }
         for (s, v) in self.state.iter_mut().zip([a, b, c, d, e]) {

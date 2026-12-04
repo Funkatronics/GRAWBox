@@ -219,9 +219,7 @@ impl Matcher<'_> {
         match node {
             Node::Char(want) => one(&|c| c == *want),
             Node::Any => one(&|c| c != '\n'),
-            Node::Class { negated, items } => {
-                one(&|c| items.iter().any(|&(lo, hi)| lo <= c && c <= hi) != *negated)
-            }
+            Node::Class { negated, items } => one(&|c| items.iter().any(|&(lo, hi)| lo <= c && c <= hi) != *negated),
             Node::Start => at == 0 && then(at),
             Node::End => at == self.text.len() && then(at),
             Node::Group(all) => all.iter().any(|seq| self.sequence(seq, at, then)),
@@ -229,8 +227,15 @@ impl Matcher<'_> {
         }
     }
 
-    fn repeat(&self, node: &Node, min: usize, max: Option<usize>, count: usize, at: usize,
-              then: &dyn Fn(usize) -> bool) -> bool {
+    fn repeat(
+        &self,
+        node: &Node,
+        min: usize,
+        max: Option<usize>,
+        count: usize,
+        at: usize,
+        then: &dyn Fn(usize) -> bool,
+    ) -> bool {
         let again = |next: usize| self.repeat(node, min, max, count + 1, next, then);
         if count < min {
             return self.node(node, at, &again);
