@@ -237,13 +237,13 @@ fn check_files(everything: bool) -> Result<Vec<String>, String> {
         git(&["diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z"])?
     };
     // The staged rustfmt.toml, copied out so rustfmt can read it. Older branches have none and were never formatted.
-    let rustfmt_config = match git_bytes(&["show", ":rustfmt.toml"]) {
-        Ok(config) => {
-            let path = std::env::temp_dir().join(format!("grawbox-check-commit-{}.toml", std::process::id()));
-            fs::write(&path, config).map_err(|e| format!("{}: {e}", path.display()))?;
-            Some(path)
-        }
-        Err(_) => None,
+    let rustfmt_config = if git(&["ls-files", "--", "rustfmt.toml"])?.trim().is_empty() {
+        None
+    } else {
+        let config = git_bytes(&["show", ":rustfmt.toml"])?;
+        let path = std::env::temp_dir().join(format!("grawbox-check-commit-{}.toml", std::process::id()));
+        fs::write(&path, config).map_err(|e| format!("{}: {e}", path.display()))?;
+        Some(TempFile(path))
     };
     for path in names.split('\0').filter(|p| !p.is_empty()) {
         let listing = git(&["ls-files", "-s", "--", path])?;
@@ -255,55 +255,86 @@ fn check_files(everything: bool) -> Result<Vec<String>, String> {
         let data = git_bytes(&["show", &format!(":{path}")])?;
         check_file(path, &data, &words, &mut problems);
         if let (true, Some(config)) = (path.ends_with(".rs"), &rustfmt_config) {
-            match formatted(path, &data, config) {
+            match edition(path).and_then(|edition| formatted(&data, &edition, &config.0)) {
                 Ok(formatted) if formatted != data => problems.push(format!("{path}: not formatted; run cargo fmt")),
                 Ok(_) => {}
                 Err(error) => problems.push(format!("{path}: {error}")),
             }
         }
     }
-    if let Some(config) = rustfmt_config {
-        let _ = fs::remove_file(config);
-    }
     Ok(problems)
+}
+
+/// A file removed when it goes out of scope, early returns included.
+struct TempFile(PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 /// The staged copy as rustfmt would write it, so unstaged edits neither hide nor cause a problem. The local rustfmt
 /// should be the latest stable one, which CI uses.
-fn formatted(path: &str, data: &[u8], config: &Path) -> Result<Vec<u8>, String> {
+fn formatted(data: &[u8], edition: &str, config: &Path) -> Result<Vec<u8>, String> {
     use std::io::Write;
     use std::process::Stdio;
-    let edition = edition(path)?;
     let mut child = Command::new("rustfmt")
-        .args(["--edition", &edition, "--emit", "stdout", "--config-path"])
+        .args(["--edition", edition, "--emit", "stdout", "--config-path"])
         .arg(config)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("rustfmt: {e} (rustup component add rustfmt)"))?;
-    // rustfmt reads all of its input before writing, so this cannot fill both pipes at once.
-    child.stdin.take().unwrap().write_all(data).map_err(|e| format!("rustfmt: {e}"))?;
+    // rustfmt reads all of its input before writing, so this cannot fill both pipes at once. A rustfmt that stops
+    // early closes its input; its own message then says more than the failed write.
+    let written = child.stdin.take().unwrap().write_all(data);
     let output = child.wait_with_output().map_err(|e| format!("rustfmt: {e}"))?;
     if !output.status.success() {
         return Err(format!("rustfmt failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
     }
+    written.map_err(|e| format!("rustfmt: {e}"))?;
     Ok(output.stdout)
 }
 
-/// The edition in the staged Cargo.toml of the crate that holds `path`, as `cargo fmt` would use.
+/// The edition `cargo fmt` uses for `path`: from the staged Cargo.toml nearest above it (the workspace's when that
+/// says `edition.workspace = true`), or 2015, Cargo's default, where none names one.
 fn edition(path: &str) -> Result<String, String> {
     let mut folder = path;
-    while let Some(at) = folder.rfind('/') {
+    while let Some(at) = folder.rfind('/').or((!folder.is_empty()).then_some(0)) {
         folder = &folder[..at];
-        let Ok(manifest) = git(&["show", &format!(":{folder}/Cargo.toml")]) else { continue };
-        let edition = split_lines(&manifest).into_iter().find_map(|line| {
-            let (key, value) = line.split_once('=')?;
-            (key.trim() == "edition").then(|| value.trim().trim_matches('"').to_string())
-        });
-        return edition.ok_or_else(|| format!("{folder}/Cargo.toml names no edition"));
+        let manifest_path = if folder.is_empty() { "Cargo.toml".to_string() } else { format!("{folder}/Cargo.toml") };
+        if git(&["ls-files", "--", &manifest_path])?.trim().is_empty() {
+            continue;
+        }
+        let manifest = git(&["show", &format!(":{manifest_path}")])?;
+        return match manifest_value(&manifest, "edition") {
+            Some(edition) => Ok(edition),
+            None if manifest_value(&manifest, "edition.workspace").as_deref() == Some("true") => {
+                manifest_value(&git(&["show", ":Cargo.toml"])?, "edition")
+                    .ok_or_else(|| "Cargo.toml: workspace names no edition".to_string())
+            }
+            None => Ok("2015".into()),
+        };
     }
-    Err("not in a crate".into())
+    Ok("2015".into())
+}
+
+/// The value of the first `key = value` line in a manifest, without quotes or a trailing comment. The project's
+/// manifests keep `edition` on a line of its own, so no TOML parser is needed.
+fn manifest_value(manifest: &str, key: &str) -> Option<String> {
+    split_lines(manifest).into_iter().find_map(|line| {
+        let (name, value) = line.split_once('=')?;
+        if name.trim() != key {
+            return None;
+        }
+        let value = value.trim();
+        Some(match value.strip_prefix('"') {
+            Some(quoted) => quoted.split('"').next().unwrap_or_default().to_string(),
+            None => value.split('#').next().unwrap_or_default().trim().to_string(),
+        })
+    })
 }
 
 fn check_message(path: &Path) -> Result<Vec<String>, String> {
@@ -600,6 +631,15 @@ mod tests {
             assert!(found(text).is_empty(), "{text}: {:?}", found(text));
         }
         assert!(found(&"0x00, ".repeat(63)).is_empty());
+    }
+
+    #[test]
+    fn manifest_values() {
+        let manifest = "[package]\nname = \"x\"\nedition = \"2021\" # comment\n";
+        assert_eq!(manifest_value(manifest, "edition").as_deref(), Some("2021"));
+        assert_eq!(manifest_value("edition.workspace = true # x\n", "edition.workspace").as_deref(), Some("true"));
+        assert_eq!(manifest_value("edition.workspace = true\n", "edition"), None);
+        assert_eq!(manifest_value("[workspace]\nmembers = []\n", "edition"), None);
     }
 
     #[test]

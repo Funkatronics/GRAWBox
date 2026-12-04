@@ -927,8 +927,9 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
             let _ = fs::remove_file(format!("{}.part", out_path.as_deref().unwrap_or_default()));
             return Err(format!("--out: {e}"));
         }
-        drop(file); // closed before the rename, which Windows refuses on an open file
-                    // Only a whole list takes the name: an earlier one there stays if this fails.
+        // Closed before the rename, which Windows refuses on an open file.
+        drop(file);
+        // Only a whole list takes the name: an earlier one there stays if this fails.
         let path = out_path.as_deref().unwrap_or_default();
         if let Err(e) = fs::rename(format!("{path}.part"), path) {
             let _ = fs::remove_file(format!("{path}.part"));
