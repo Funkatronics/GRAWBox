@@ -9,16 +9,12 @@ Automated runs that play the game through `cargo xtask live`: the tooling reads 
 
 ## Running the training plan
 
-`--user-root` is a folder of the player's own GRAW 1 profile and saves; it is copied into the run folder. Which save it holds and which screens the start-up presses go through are not written down yet (problem 11).
-
 ```
 cargo xtask live playtest --run-dir <run> --file tools/plans/graw1-training.txt --exe <graw1_campaign.exe> \
-    --game-root <game folder> --entry Yeti_Final_Xenon.exe --user-root <save folder> --cache-root <cache folder>
+    --game-root <game folder> --entry Yeti_Final_Xenon.exe --cache-root <cache folder>
 ```
 
-`playtest` starts the game, waits for it to draw, presses A twice 3 s apart after 20 s, plays the plan and stops
-the game whatever happened. The plan ends at objective 6's heal instructions, about 9 minutes in
-(the heal is problem 10).
+`playtest` starts the game, waits for it to draw, presses A twice 3 s apart after 20 s, plays the plan and stops the game whatever happened. The plan ends at objective 6's heal instructions, about 9 minutes in (the heal is problem 10).
 
 ## Known problems (runs of 2026-12-04, and the owner's playtest notes)
 

@@ -1744,7 +1744,7 @@ fn position_near(bytes: &[u8], at: [f64; 3], radius: f64) -> Option<[f64; 3]> {
 fn positions_near(process: &Process, base: u64, at: [f64; 3], radius: f64) -> Vec<(u64, [f64; 3])> {
     let mut found = Vec::new();
     each_readable(process, base, 0, SCAN_END, |from, chunk| {
-        for (k, slot) in chunk.chunks_exact(16).enumerate() {
+        for (k, slot) in chunk.as_chunks::<16>().0.iter().enumerate() {
             if let Some(p) = position_near(slot, at, radius) {
                 found.push((from + (k * 16) as u64, p));
             }
