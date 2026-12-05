@@ -68,3 +68,6 @@ files are kept out of the repository (`private/recipes/`); whether releases ship
   player's position, the view), not from captures, and play by steps that end on a script state. Plans are written from
   a completed run and replay without model calls; raw input recordings are not used. GRAW 1's campaign scripts are the
   Yeti engine's, compiled in `Yeti.big`; the `.mis` scripts on the disc are the multiplayer program's.
+- **2026-12-04, project knowledge lives in the repo:** what is learnt about the games, the tests and how to play
+  them goes into tracked docs (`docs/AGENT-PLAYTESTS.md`, `tools/plans/`), never only into one agent's private
+  notes. People and agents from any provider must be able to pick the work up.

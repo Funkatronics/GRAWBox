@@ -6,6 +6,12 @@
 //   <time> <button>[+<button>...] [hold <seconds>]
 //   <time> stick <lx> <ly> <rx> <ry> hold <seconds>     -1 to 1
 //   <time> trigger <lt> <rt> hold <seconds>             0 to 1
+//   <time> release <part>[+<part>...]                   left, right, triggers, buttons or all
+//
+// Lines that overlap in time are merged: buttons together, the stronger trigger, the latest
+// non-zero stick axis. A release lets go of the named parts of every line before it, from its
+// time on, so a stick can be held for long and let go the moment it should stop (a zero stick
+// line can't do that: it doesn't override a held one).
 //
 // GRAWBOX_PAD_LIVE names a file that is read while the game runs: lines appended to it use the
 // same form, with times counted from when the line is read (0 = now). cargo xtask live writes it.
@@ -35,10 +41,14 @@ namespace grawbox::autopilot {
 using namespace rex;
 using namespace rex::hid;
 
+enum Part : u8 { kLeft = 1, kRight = 2, kTriggers = 4, kButtons = 8 };
+
 struct Event {
   double begin = 0;
   double end = 0;
   PadState state;
+  u8 release = 0;  // a release line: the parts it lets go of
+  u64 order = 0;   // when it was added: a release acts on lines added before it
 };
 
 constexpr PadDeviceID kPad{0x47425831ull};
@@ -70,6 +80,25 @@ bool ParseLine(const std::string& line, Event& event) {
   std::string kind;
   if (!(in >> event.begin >> kind)) {
     return false;
+  }
+  if (kind == "release") {
+    static const std::map<std::string, u8> parts = {{"left", kLeft},         {"right", kRight},
+                                                    {"triggers", kTriggers}, {"buttons", kButtons},
+                                                    {"all", kLeft | kRight | kTriggers | kButtons}};
+    std::string list, extra;
+    if (!(in >> list) || (in >> extra)) {
+      return false;
+    }
+    std::istringstream names(list);
+    for (std::string name; std::getline(names, name, '+');) {
+      const auto found = parts.find(name);
+      if (found == parts.end()) {
+        return false;
+      }
+      event.release |= found->second;
+    }
+    event.end = event.begin;
+    return true;
   }
   if (kind == "stick") {
     double lx, ly, rx, ry;
@@ -117,7 +146,7 @@ class Driver final : public IInputDriver {
     std::ifstream file(path ? path : "");
     for (std::string line; std::getline(file, line);) {
       if (Event event; ParseLine(line, event)) {
-        events_.push_back(event);
+        Add(event);
       }
     }
     if (const char* live = std::getenv("GRAWBOX_PAD_LIVE")) {
@@ -145,16 +174,30 @@ class Driver final : public IInputDriver {
     ReadLive(now);
     PadState merged;
     for (const Event& event : events_) {
-      if (now < event.begin || now >= event.end) {
+      if (event.release || now < event.begin || now >= event.end) {
         continue;
       }
-      merged.buttons |= event.state.buttons;
-      merged.left_trigger = std::max(merged.left_trigger, event.state.left_trigger);
-      merged.right_trigger = std::max(merged.right_trigger, event.state.right_trigger);
-      if (event.state.thumb_lx) merged.thumb_lx = event.state.thumb_lx;
-      if (event.state.thumb_ly) merged.thumb_ly = event.state.thumb_ly;
-      if (event.state.thumb_rx) merged.thumb_rx = event.state.thumb_rx;
-      if (event.state.thumb_ry) merged.thumb_ry = event.state.thumb_ry;
+      u8 released = 0;
+      for (const Event& later : events_) {
+        if (later.release && later.order > event.order && later.begin <= now) {
+          released |= later.release;
+        }
+      }
+      if (!(released & kButtons)) {
+        merged.buttons |= event.state.buttons;
+      }
+      if (!(released & kTriggers)) {
+        merged.left_trigger = std::max(merged.left_trigger, event.state.left_trigger);
+        merged.right_trigger = std::max(merged.right_trigger, event.state.right_trigger);
+      }
+      if (!(released & kLeft)) {
+        if (event.state.thumb_lx) merged.thumb_lx = event.state.thumb_lx;
+        if (event.state.thumb_ly) merged.thumb_ly = event.state.thumb_ly;
+      }
+      if (!(released & kRight)) {
+        if (event.state.thumb_rx) merged.thumb_rx = event.state.thumb_rx;
+        if (event.state.thumb_ry) merged.thumb_ry = event.state.thumb_ry;
+      }
     }
     return merged;
   }
@@ -200,9 +243,20 @@ class Driver final : public IInputDriver {
       if (Event event; ParseLine(line, event)) {
         event.begin += now;
         event.end += now;
-        events_.push_back(event);
+        Add(event);
       }
     }
+  }
+
+  // A release is kept while any line it lets go of lasts, so it isn't dropped before them.
+  void Add(Event event) {
+    event.order = next_order_++;
+    if (event.release) {
+      for (const Event& earlier : events_) {
+        event.end = std::max(event.end, earlier.end);
+      }
+    }
+    events_.push_back(event);
   }
 
   std::chrono::steady_clock::time_point start_;
@@ -211,6 +265,7 @@ class Driver final : public IInputDriver {
   std::string live_path_;
   std::streamoff live_offset_ = 0;
   double live_checked_ = -1;
+  u64 next_order_ = 0;
 };
 
 std::unique_ptr<IDriver> CreateDriver() {
