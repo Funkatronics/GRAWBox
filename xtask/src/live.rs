@@ -575,7 +575,11 @@ fn heal_icon(width: u32, height: u32, rgb: &[u8]) -> bool {
 /// marks drawn over it can cut the rest (a vehicle's green outline and a distance label
 /// over the top and right edges). Its middle, the largest one if there are several.
 fn square_marks(width: u32, height: u32, rgb: &[u8]) -> Option<(f64, f64)> {
+    // Outside the 1280x720 frame counts as not yellow: a square near an edge reads past it.
     let yellow = |x: u32, y: u32| {
+        if x >= 1280 || y >= 720 {
+            return false;
+        }
         let i = (((y * height / 720) as usize) * width as usize + (x * width / 1280) as usize) * 3;
         let (r, g, b) = (rgb[i], rgb[i + 1], rgb[i + 2]);
         r > 190 && g > 150 && b < 90 && r >= g
@@ -596,7 +600,7 @@ fn square_marks(width: u32, height: u32, rgb: &[u8]) -> Option<(f64, f64)> {
                 continue;
             }
             let n = across;
-            for top in [y, y + 1 - n] {
+            for top in [Some(y), (y + 1).checked_sub(n)].into_iter().flatten().filter(|&t| t >= 1) {
                 if (top == y && (yellow(x, y - 1) || !yellow(x, y + 1))) || (top != y && (yellow(x, y + 1) || !yellow(x, y - 1))) {
                     continue;
                 }
@@ -811,7 +815,12 @@ fn switch_to(o: &Options, want: &str) -> Result<String, String> {
         send(&o.run_dir, "B+UP hold 0.3")?;
         std::thread::sleep(Duration::from_millis(5000)); // the switch's animation
     }
-    Err(format!("no {want} after 8 switches ({})", seen.join(" > ")))
+    let now = held(o)?; // after the last switch
+    seen.push(now);
+    if now == want {
+        return Ok(format!("{want} in hand ({})", seen.join(" > ")));
+    }
+    Err(format!("no {want} after 9 switches ({})", seen.join(" > ")))
 }
 
 /// The average draws per frame in a frame stats line.
@@ -1567,7 +1576,6 @@ impl StateWait {
     }
 }
 
-/// Until a script state matching the pattern has been entered (at once if one already was).
 /// Whether a state matching the pattern has entered (one full scan of the scripts, no waiting).
 fn state_entered(o: &Options, pattern: &str) -> Result<bool, String> {
     let pattern = Pattern::new(pattern).map_err(|e| format!("bad state: {e}"))?;
@@ -1577,7 +1585,14 @@ fn state_entered(o: &Options, pattern: &str) -> Result<bool, String> {
     Ok(found.iter().any(|s| s.entered && pattern.is_match(&s.name)))
 }
 
+/// Until a script state matching the pattern has been entered (at once if one already was).
 fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
+    wait_state_with(o, pattern, &AtomicBool::new(false))
+}
+
+/// wait_state, setting `scanned` once its first full scan of the scripts is done: a plan step's
+/// action starts only then, so a state it enters is not taken as entered before it.
+fn wait_state_with(o: &Options, pattern: &str, scanned_once: &AtomicBool) -> Result<String, String> {
     let pattern = Pattern::new(pattern).map_err(|e| format!("bad --state: {e}"))?;
     let scripts = script_range(o)?;
     let process = game_memory(&o.run_dir, false)?;
@@ -1607,6 +1622,7 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
             let (found, unread) = script_states(&process, base, scripts);
             tracker.note_unread(&unread);
             scanned = Some(Instant::now());
+            scanned_once.store(true, Ordering::SeqCst);
             found.into_iter().filter(|s| pattern.is_match(&s.name)).collect()
         } else {
             // Between scans, the matching blocks seen so far, entered or not.
@@ -1728,9 +1744,9 @@ fn position_near(bytes: &[u8], at: [f64; 3], radius: f64) -> Option<[f64; 3]> {
 fn positions_near(process: &Process, base: u64, at: [f64; 3], radius: f64) -> Vec<(u64, [f64; 3])> {
     let mut found = Vec::new();
     each_readable(process, base, 0, SCAN_END, |from, chunk| {
-        for i in (0..chunk.len().saturating_sub(16)).step_by(16) {
-            if let Some(p) = position_near(&chunk[i..i + 16], at, radius) {
-                found.push((from + i as u64, p));
+        for (k, slot) in chunk.chunks_exact(16).enumerate() {
+            if let Some(p) = position_near(slot, at, radius) {
+                found.push((from + (k * 16) as u64, p));
             }
         }
     });
@@ -2059,7 +2075,10 @@ fn fire_at(o: &Options, near: (f64, f64), shots: usize, radius: f64, reached: &A
     // 3.4 m apart; a patrol walks. Not a list of the downed: hit, an enemy reads below 1 m
     // for a moment and gets up (left standing, struck off after one shot).
     let mut locked: Option<u32> = None;
-    for _ in 0..shots {
+    // Only shots fired count towards N: a look that finds nobody standing doesn't use one up. Nobody
+    // standing for 60 s in a row ends it (a step without an until).
+    let mut nobody = Instant::now();
+    while fired < shots {
         if reached.load(Ordering::SeqCst) {
             break; // the step's until is met: the target is down
         }
@@ -2069,9 +2088,13 @@ fn fire_at(o: &Options, near: (f64, f64), shots: usize, radius: f64, reached: &A
         // Nobody standing just now (all hit at once, or getting up): a look again shortly; the
         // step's until bounds it.
         let Some((id, target)) = standing else {
+            if nobody.elapsed() >= Duration::from_secs(60) {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(500));
             continue;
         };
+        nobody = Instant::now();
         fired += 1;
         locked = Some(id);
         // A little below the position: aimed at it, shots went over a crouching enemy.
@@ -2124,6 +2147,9 @@ struct View<'a> {
     last: std::cell::Cell<Option<(f64, [f64; 3])>>,
 }
 
+/// The heading and player of the last view reading in this process, by any View.
+static LAST_SIGHT: std::sync::Mutex<Option<(f64, [f64; 3])>> = std::sync::Mutex::new(None);
+
 impl<'a> View<'a> {
     fn new(process: &'a Process, base: u64, o: &Options) -> View<'a> {
         let (layouts, fixed_from) = match &o.object {
@@ -2166,7 +2192,11 @@ impl<'a> View<'a> {
         // unread for seconds (take-cover failed when the fixed address was never read).
         for (i, (path, player, camera)) in self.layouts.iter().enumerate() {
             let Some(mut s) = self.read_at(path, *player, *camera) else { continue };
-            if let (true, Some((heading, at))) = (i >= self.fixed_from, self.last.get()) {
+            // The last reading is kept across Views (each step makes a new one), and with none yet the
+            // fixed address is not taken at all: it would only have to agree with itself after.
+            let last = self.last.get().or(*LAST_SIGHT.lock().unwrap());
+            if i >= self.fixed_from {
+                let Some((heading, at)) = last else { continue };
                 let off = ((s.heading - heading + 540.0).rem_euclid(360.0) - 180.0).abs();
                 if off > 30.0 || (s.player[0] - at[0]).hypot(s.player[1] - at[1]) > 1.0 {
                     continue;
@@ -2174,6 +2204,7 @@ impl<'a> View<'a> {
             }
             s.source = i;
             self.last.set(Some((s.heading, s.player)));
+            *LAST_SIGHT.lock().unwrap() = Some((s.heading, s.player));
             return Some(s);
         }
         None
@@ -2272,7 +2303,7 @@ fn goto(o: &Options) -> Result<String, String> {
             return Err("the game exited".into());
         }
         // A read caught mid-frame is refused by View::read: try again shortly, and give up only
-        // when the view stays unreadable for a second.
+        // when the view stays unreadable for 3 s.
         let Some(s) = view.read() else {
             if unreadable_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(3) {
                 release()?;
@@ -2343,7 +2374,7 @@ fn views(o: &Options) -> Result<String, String> {
     let mut hits = 0;
     each_readable(&process, base, 0, SCAN_END, |at, chunk| {
         let f: Vec<f32> = chunk.as_chunks::<4>().0.iter().map(|b| f32::from_be_bytes(*b)).collect();
-        for i in 0..f.len().saturating_sub(15) {
+        for i in 0..(f.len() + 1).saturating_sub(15) { // the last start that has 15 floats
             // The position first: it rules out nearly everything.
             let (x, y, z) = (f[i + 12] as f64, f[i + 13] as f64, f[i + 14] as f64);
             let Some((who, _)) = people.iter().find(|(_, p)| (p[0] - x).hypot(p[1] - y) < 4.0 && (p[2] - z).abs() < 4.0) else { continue };
@@ -2896,19 +2927,24 @@ fn plan(o: &Options) -> Result<String, String> {
             }
         }
         let reached = Arc::new(AtomicBool::new(false));
+        let scanned = Arc::new(AtomicBool::new(false));
         let waiter = step.until.as_ref().map(|(state, seconds)| {
             let flag = reached.clone();
+            let first = scanned.clone();
             let mut w = o.clone();
             w.timeout = *seconds;
             let state = state.clone();
             std::thread::spawn(move || {
-                let r = wait_state(&w, &state);
+                let r = wait_state_with(&w, &state, &first);
                 flag.store(true, Ordering::SeqCst); // met or timed out: either way the action stops
                 r
             })
         });
-        if waiter.is_some() {
-            std::thread::sleep(Duration::from_millis(500)); // the first scan of the wait, before the action
+        // The action only once the wait has scanned the scripts (or ended): before it, a state the
+        // action enters would read as entered before the step. 30 s at most.
+        let started = Instant::now();
+        while waiter.is_some() && !scanned.load(Ordering::SeqCst) && !reached.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(20));
         }
         let done = run_action(o, &step.action, &reached).and_then(|a| match waiter {
             Some(w) => match w.join().map_err(|_| "the wait failed".to_string())? {
