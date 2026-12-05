@@ -7,6 +7,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::pattern::Pattern;
@@ -33,7 +35,30 @@ Run a game build step by step: start it, look at a capture, send a press, repeat
     cargo xtask live scan --run-dir <folder> --word min:max [--out <file>]   words in that range
     cargo xtask live states --run-dir <folder> [--pattern <regex>] [--scripts min:max]
                           script states, entered or not (--scripts: where to look, 0x40000000:0x50000000)
+    cargo xtask live watch --run-dir <folder> --address <guest address> [--length 4] [--seconds 10] [--most 1000]
+                          the game functions that write there (attached as a debugger meanwhile)
+    cargo xtask live pointers --run-dir <folder> --address <guest address> [--depth 3] [--offset 0x400]
+                          pointer paths from the program's data to there, as [[0x82..]+0x..]+0x..
+    cargo xtask live goto --run-dir <folder> --x X --y Y [--radius 1] [--timeout 120] [--object P]
+                          walk the player to a point, turning the view towards it (--object: the pointer
+                          path to the object with the player and camera; GRAW 1's by default)
+    cargo xtask live look --run-dir <folder>   the player's position and where the view looks (degrees)
+    cargo xtask live views --run-dir <folder>  camera matrices near the characters (when look fails)
+    cargo xtask live characters --run-dir <folder> [--radius 6]  positions laid out as characters keep theirs near the player
+    cargo xtask live turn --run-dir <folder> --yaw DEG [--pitch DEG] [--aim] [--tolerance 1] [--timeout 120]
+                          turn the view to a heading; --aim holds the aim while turning and after
+    cargo xtask live plan --run-dir <folder> --file <plan> [--from N]
+                          play a plan: one step a line (walking, turning, cover, shooting, orders),
+                          each ending on `until <state> [seconds]` if given (the steps: parse_plan in live.rs)
+    cargo xtask live record --run-dir <folder> [--out record.txt] [--timeout 120]
+                          while a person plays: position, view and script states, for writing a plan
+    cargo xtask live playtest --run-dir <folder> --file <plan> [--from N] plus start's options
+                          start, wait for drawing, A twice (past the start screens), play the plan, then
+                          stop the game whatever happened. GRAW 1 training: tools/plans/graw1-training.txt
     cargo xtask live stop --run-dir <folder>
+
+--address also takes a pointer path: [[0x82653E40]+0x10]+0x1DC reads the word at 0x82653E40 (big-endian),
+adds 0x10, reads the word there and adds 0x1DC.
 
 start: put grawbox-recipes.bin beside the program first, or every shader compiles when first drawn.
 The cache defaults to <run folder>\\cache; pass a shared one to keep compiled pipelines between runs.
@@ -46,7 +71,7 @@ first. Fails on timeout or when the game exits. Wait for what the game shows (wa
 never a fixed time.
 ";
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Options {
     action: String,
     run_dir: PathBuf,
@@ -74,6 +99,22 @@ struct Options {
     compare: Option<String>,
     word: Option<String>,
     next: Option<String>,
+    seconds: Option<u64>,
+    most: Option<usize>,
+    depth: Option<usize>,
+    offset: Option<String>,
+    x: Option<f64>,
+    y: Option<f64>,
+    radius: Option<f64>,
+    object: Option<String>,
+    yaw: Option<f64>,
+    pitch: Option<f64>,
+    aim: bool,
+    /// Not an option: turn pushes harder when the view stalls short of the target (aim-at only:
+    /// a scoped view needs it, a lean out of cover never settles with it).
+    push_harder: bool,
+    file: Option<String>,
+    from: Option<usize>,
     state: Option<String>,
     scripts: Option<String>,
 }
@@ -89,6 +130,16 @@ fn allowed(action: &str) -> &'static [&'static str] {
         "poke" => &["--address", "--bytes"],
         "scan" => &["--float", "--tolerance", "--range", "--next", "--within", "--compare", "--word", "--out"],
         "states" => &["--pattern", "--scripts"],
+        "watch" => &["--address", "--length", "--seconds", "--most"],
+        "pointers" => &["--address", "--depth", "--offset"],
+        "goto" => &["--x", "--y", "--radius", "--timeout", "--object"],
+        "look" => &["--object"],
+        "views" => &[],
+        "characters" => &["--radius"],
+        "turn" => &["--yaw", "--pitch", "--aim", "--tolerance", "--timeout", "--object"],
+        "plan" => &["--file", "--from", "--object", "--scripts"],
+        "playtest" => &["--exe", "--game-root", "--entry", "--user-root", "--cache-root", "--resolution", "--adapter", "--extra", "--file", "--from", "--object", "--scripts"],
+        "record" => &["--out", "--timeout", "--object", "--scripts"],
         _ => &[],
     }
 }
@@ -132,30 +183,43 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
             "--compare" => o.compare = Some(value()?),
             "--word" => o.word = Some(value()?),
             "--next" => o.next = Some(value()?),
+            "--seconds" => o.seconds = Some(number(a, value()?)?),
+            "--most" => o.most = Some(number(a, value()?)?),
+            "--depth" => o.depth = Some(number(a, value()?)?),
+            "--offset" => o.offset = Some(value()?),
+            "--x" => o.x = Some(number(a, value()?)?),
+            "--y" => o.y = Some(number(a, value()?)?),
+            "--radius" => o.radius = Some(number(a, value()?)?),
+            "--object" => o.object = Some(value()?),
+            "--yaw" => o.yaw = Some(number(a, value()?)?),
+            "--pitch" => o.pitch = Some(number(a, value()?)?),
+            "--aim" => o.aim = true,
+            "--file" => o.file = Some(value()?),
+            "--from" => o.from = Some(number(a, value()?)?),
             "--state" => o.state = Some(value()?),
             "--scripts" => o.scripts = Some(value()?),
             _ if o.action.is_empty() && !a.starts_with('-') => o.action = a.clone(),
             _ => return Err(format!("unknown argument {a}")),
         }
     }
-    if !["start", "press", "shot", "wait", "peek", "poke", "scan", "states", "stop"].contains(&o.action.as_str()) {
-        return Err(format!("unknown action \"{}\" (start, press, shot, wait, peek, poke, scan, states or stop)", o.action));
+    if !["start", "press", "shot", "wait", "peek", "poke", "scan", "states", "watch", "pointers", "goto", "look", "views", "characters", "turn", "plan", "playtest", "record", "stop"].contains(&o.action.as_str()) {
+        return Err(format!("unknown action \"{}\" (start, press, shot, wait, peek, poke, scan, states, watch, pointers, goto, look, views, characters, turn, plan, playtest, record or stop)", o.action));
     }
     // --timeout is taken by every action, as before (only wait and the controllers use it).
     if let Some(a) = given.iter().find(|a| a.as_str() != "--timeout" && !allowed(&o.action).contains(&a.as_str())) {
         return Err(format!("{} takes no {a}", o.action));
     }
-    if o.tolerance.is_some() && o.float.is_none() {
+    if o.action == "scan" && o.tolerance.is_some() && o.float.is_none() {
         return Err("--tolerance goes with --float".into());
     }
     let run_dir = run_dir.ok_or("--run-dir is needed")?;
     o.run_dir = std::path::absolute(&run_dir).map_err(|e| format!("{run_dir}: {e}"))?;
     match o.action.as_str() {
-        "start" if o.exe.is_none() || o.game_root.is_none() || o.entry.is_none() => {
-            Err("start needs --exe, --game-root and --entry".into())
+        "start" | "playtest" if o.exe.is_none() || o.game_root.is_none() || o.entry.is_none() => {
+            Err(format!("{} needs --exe, --game-root and --entry", o.action))
         }
         "press" if o.line.is_none() => Err("press needs --line".into()),
-        "peek" | "poke" if o.address.is_none() => Err(format!("{} needs --address", o.action)),
+        "peek" | "poke" | "watch" | "pointers" if o.address.is_none() => Err(format!("{} needs --address", o.action)),
         "poke" if o.bytes.is_none() => Err("poke needs --bytes".into()),
         "wait" if o.pattern.is_none() && o.min_draws.is_none() && o.state.is_none() => {
             Err("wait needs --pattern, --min-draws or --state".into())
@@ -191,6 +255,16 @@ pub fn main(arguments: &[String]) -> i32 {
             "poke" => poke(&options),
             "scan" => scan(&options),
             "states" => states(&options),
+            "watch" => watch(&options),
+            "pointers" => pointers(&options),
+            "goto" => goto(&options),
+            "look" => look(&options),
+            "views" => views(&options),
+            "characters" => characters(&options),
+            "turn" => turn(&options),
+            "plan" => plan(&options),
+            "playtest" => playtest(&options),
+            "record" => record(&options),
             _ => stop(&options),
         });
     match result {
@@ -340,8 +414,61 @@ fn start(o: &Options) -> Result<String, String> {
 
 fn press(o: &Options) -> Result<String, String> {
     game(&o.run_dir)?;
-    let line = o.line.as_deref().unwrap_or_default();
-    let pad = o.run_dir.join("pad-live.txt");
+    send(&o.run_dir, o.line.as_deref().unwrap_or_default())
+}
+
+/// Lets go of both sticks (the driver's release line), then waits out its 50 ms read and a frame.
+fn stop_stick(run_dir: &Path) -> Result<String, String> {
+    let sent = send(run_dir, "release left+right")?;
+    std::thread::sleep(Duration::from_millis(100));
+    Ok(sent)
+}
+
+/// Holds a stick at (x, y) until it is let go of (`release`) or held elsewhere, as a person holds
+/// it: the earlier hold is let go of in the same write, so there is no gap between them. 30 s at
+/// most, in case the caller dies holding it.
+fn hold_stick(run_dir: &Path, right: bool, x: f64, y: f64) -> Result<String, String> {
+    let (part, line) = if right {
+        ("right", format!("stick 0 0 {x:.2} {y:.2} hold 30"))
+    } else {
+        ("left", format!("stick {x:.2} {y:.2} 0 0 hold 30"))
+    };
+    if x == 0.0 && y == 0.0 {
+        return send(run_dir, &format!("release {part}"));
+    }
+    send_lines(run_dir, &[&format!("release {part}"), &line])
+}
+
+/// Whether the autopilot driver takes a pad line (without its time): `stick LX LY RX RY`,
+/// `trigger L R` or buttons joined by +, then optionally `hold S`; or `release` and the parts it
+/// lets go of (left, right, triggers, buttons or all, joined by +). It drops other lines silently.
+pub fn pad_line(line: &str) -> bool {
+    const BUTTONS: [&str; 14] = ["UP", "DOWN", "LEFT", "RIGHT", "START", "BACK", "LS", "RS", "LB", "RB", "A", "B", "X", "Y"];
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let numbers = |w: &[&str]| w.iter().all(|a| a.parse::<f64>().is_ok());
+    if words.first() == Some(&"release") {
+        const PARTS: [&str; 5] = ["left", "right", "triggers", "buttons", "all"];
+        return words.len() == 2 && words[1].split('+').all(|p| PARTS.contains(&p));
+    }
+    let rest = match words.first() {
+        Some(&"stick") if words.len() >= 5 && numbers(&words[1..5]) => &words[5..],
+        Some(&"trigger") if words.len() >= 3 && numbers(&words[1..3]) => &words[3..],
+        Some(b) if b.split('+').all(|n| BUTTONS.contains(&n)) => &words[1..],
+        _ => return false,
+    };
+    rest.is_empty() || (rest.len() == 2 && rest[0] == "hold" && numbers(&rest[1..]))
+}
+
+/// Hands a pad script line (without its time) to the autopilot driver.
+fn send(run_dir: &Path, line: &str) -> Result<String, String> {
+    send_lines(run_dir, &[line])
+}
+
+/// Several lines in one write: the driver reads them together, at the same moment.
+fn send_lines(run_dir: &Path, lines: &[&str]) -> Result<String, String> {
+    let text: String = lines.iter().map(|l| format!("0 {l}\r\n")).collect();
+    let line = lines.join("; ");
+    let pad = run_dir.join("pad-live.txt");
     // The driver reads the file every 50 ms and can have it open: try again for a moment.
     let mut tries = 0;
     loop {
@@ -349,7 +476,7 @@ fn press(o: &Options) -> Result<String, String> {
             .append(true)
             .create(true)
             .open(&pad)
-            .and_then(|mut f| f.write_all(format!("0 {line}\r\n").as_bytes()));
+            .and_then(|mut f| f.write_all(text.as_bytes()));
         match written {
             Ok(()) => return Ok(format!("sent: {line}")),
             Err(e) if tries >= 20 => return Err(format!("{}: {e}", pad.display())),
@@ -372,6 +499,319 @@ fn shot(o: &Options) -> Result<String, String> {
     let path = o.run_dir.join(name);
     fs::write(&path, win::png(width, height, &rgb)).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path.display().to_string())
+}
+
+/// The weapon in hand, told from its icon in the HUD's lower right (GRAW 1): the Zeus is a
+/// diagonal bar, a grenade a filled round shape, the rifle a thin upright bullet.
+/// Read at four points of a 1280x720 frame, scaled to the capture.
+fn weapon_in_hand(width: u32, height: u32, rgb: &[u8]) -> &'static str {
+    let lit = |x: u32, y: u32| {
+        let (cx, cy) = ((x * width / 1280) as i64, (y * height / 720) as i64);
+        let mut n = 0;
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                let (px, py) = (cx + dx, cy + dy);
+                if px < 0 || py < 0 || px >= width as i64 || py >= height as i64 {
+                    continue;
+                }
+                let i = ((py as usize) * width as usize + px as usize) * 3;
+                // The icon's cyan: blue and green high, red low (sky behind it is white).
+                n += (rgb[i + 2] > 180 && rgb[i + 1] > 160 && rgb[i] < 170) as u32;
+            }
+        }
+        n >= 5
+    };
+    let (low_left, low_right, high_right, middle) = (lit(1137, 620), lit(1160, 620), lit(1167, 590), lit(1151, 612));
+    match (low_left, low_right, high_right, middle) {
+        (true, false, true, _) => "zeus",
+        (true, true, _, _) => "grenade",
+        (false, false, false, true) => "rifle",
+        _ => "unknown",
+    }
+}
+
+/// Whether the action box (bottom left, 1280x720) offers leaving cover: an icon and the long label
+/// "Exit cover" (320-odd cyan pixels right of x 160 under the box, where heal and picking up a
+/// weapon have under 40). Pressed into a teammate, a walk ends in cover.
+fn cover_icon(width: u32, height: u32, rgb: &[u8]) -> bool {
+    let cyan = |x0: u32, x1: u32, y0: u32, y1: u32| {
+        let mut n = 0;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = (((y * height / 720) as usize) * width as usize + (x * width / 1280) as usize) * 3;
+                if rgb[i] < 140 && rgb[i + 1] > 180 && rgb[i + 2] > 180 {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    cyan(158, 228, 568, 632) > 600 && cyan(160, 240, 642, 668) > 200
+}
+
+/// Whether the action box (bottom left, 1280x720) shows the heal icon: a thin cyan cross in a ring,
+/// with the one word "Heal" under it. Measured against the other icons it showed by bodies: picking
+/// up a weapon (a solid arrow over a gun: 341 to 387 cyan in the middle strip, where a heal
+/// had 98; Y there swaps the player's weapon) and leaving cover (also a longer label).
+fn heal_icon(width: u32, height: u32, rgb: &[u8]) -> bool {
+    let cyan = |x0: u32, x1: u32, y0: u32, y1: u32| {
+        let mut n = 0;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = (((y * height / 720) as usize) * width as usize + (x * width / 1280) as usize) * 3;
+                if rgb[i] < 140 && rgb[i + 1] > 180 && rgb[i + 2] > 180 {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    cyan(158, 228, 568, 632) > 600 && cyan(186, 197, 578, 628) < 250 && cyan(160, 240, 642, 668) < 100
+}
+
+/// The HUD's yellow square for a position to go to (1280x720): a 1 px outline 15 to 60 px across,
+/// hollow (29 px at heading 135, 20-odd m off), told from the yellow tops of concrete blocks
+/// and the crosshair by its thin edges. Found from its top-left or its bottom-left corner: other HUD
+/// marks drawn over it can cut the rest (a vehicle's green outline and a distance label
+/// over the top and right edges). Its middle, the largest one if there are several.
+fn square_marks(width: u32, height: u32, rgb: &[u8]) -> Option<(f64, f64)> {
+    let yellow = |x: u32, y: u32| {
+        let i = (((y * height / 720) as usize) * width as usize + (x * width / 1280) as usize) * 3;
+        let (r, g, b) = (rgb[i], rgb[i + 1], rgb[i + 2]);
+        r > 190 && g > 150 && b < 90 && r >= g
+    };
+    let run = |x0: u32, y0: u32, dx: u32, dy: u32, n: u32| (0..n).filter(|&k| yellow(x0 + k * dx, y0 + k * dy)).count() as u32;
+    // An edge 1 px wide, maybe a pixel off: the better of two lines.
+    let column = |x: u32, top: u32, n: u32| run(x, top, 0, 1, n).max(run(x + 1, top, 0, 1, n)).max(run(x.saturating_sub(1), top, 0, 1, n));
+    let row = |left: u32, y: u32, n: u32| run(left, y, 1, 0, n).max(run(left, y + 1, 1, 0, n)).max(run(left, y - 1, 1, 0, n));
+    let mut best: Option<(u32, (f64, f64))> = None;
+    for y in 40..680u32 {
+        for x in 40..1180u32 {
+            if !yellow(x, y) || yellow(x - 1, y) || !yellow(x + 1, y) {
+                continue;
+            }
+            // The edge along from here, and whether the square goes down (a top corner) or up.
+            let across = (1..=60).take_while(|&k| yellow(x + k, y) || yellow(x + k, y + 1) || yellow(x + k, y - 1)).count() as u32 + 1;
+            if !(15..=60).contains(&across) || best.is_some_and(|(n, _)| n >= across) {
+                continue;
+            }
+            let n = across;
+            for top in [y, y + 1 - n] {
+                if (top == y && (yellow(x, y - 1) || !yellow(x, y + 1))) || (top != y && (yellow(x, y + 1) || !yellow(x, y - 1))) {
+                    continue;
+                }
+                let edges = [column(x, top, n), column(x + n - 1, top, n), row(x, top, n), row(x, top + n - 1, n)];
+                let inside = (top + 3..top + n - 3).map(|k| run(x + 3, k, 1, 0, n - 6)).sum::<u32>();
+                // Its own edge whole, three of the four mostly there, almost nothing inside.
+                let whole = if top == y { edges[2] } else { edges[3] };
+                let mostly = edges.iter().filter(|&&e| e * 10 >= n * 7).count();
+                if whole * 10 >= n * 9 && mostly >= 3 && inside * 10 < (n - 6) * (n - 6) {
+                    best = Some((n, (x as f64 + (n - 1) as f64 / 2.0, top as f64 + (n - 1) as f64 / 2.0)));
+                }
+            }
+        }
+    }
+    best.map(|(_, at)| at)
+}
+
+/// To the HUD's yellow square (square_marks) until the step's until is met: the square turned to
+/// the middle across, then a walk along the heading, 5 m at a time while it sits high in the view
+/// (far), 2 m when low. Degrees per pixel are learnt from each turn (0.06 to start; leftward is a
+/// higher heading). Lost from view, the view turns 60 degrees at a time to find it again.
+fn to_square(o: &Options, reached: &AtomicBool) -> Result<String, String> {
+    let (process, base) = sight(o)?;
+    let view = View::new(&process, base, o);
+    let (id, _game) = game(&o.run_dir)?;
+    let window = win::main_window(id).ok_or("the game has no window to capture")?;
+    let read = || (0..100)
+        .find_map(|_| view.read().or_else(|| {
+            std::thread::sleep(Duration::from_millis(30));
+            None
+        }))
+        .ok_or("the player cannot be read".to_string());
+    // Several frames: once it was in view in the picture taken after seven looks found nothing
+    // (whether it blinks is not known).
+    let find = || -> Result<Option<(f64, f64)>, String> {
+        for _ in 0..6 {
+            let (width, height, rgb) = win::capture(window)?;
+            if let Some(at) = square_marks(width, height, &rgb) {
+                return Ok(Some(at));
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        Ok(None)
+    };
+    let turn_to = |heading: f64| {
+        let mut t = o.clone();
+        (t.yaw, t.pitch, t.tolerance, t.aim, t.timeout) = (Some((heading + 540.0).rem_euclid(360.0) - 180.0), None, Some(1.5), false, 8);
+        turn(&t)
+    };
+    let (mut per_px, mut lost, mut said, mut sidestep) = (0.06, 0, Vec::new(), 0);
+    for _ in 0..40 {
+        if reached.load(Ordering::SeqCst) {
+            break;
+        }
+        let Some((sx, sy)) = find()? else {
+            lost += 1;
+            if lost > 6 {
+                return Err(format!("no square in view all round ({})", said.join("; ")));
+            }
+            let s = read()?;
+            said.push(format!("none at heading {:.0}", s.heading));
+            turn_to(s.heading + 60.0).map_err(|e| format!("turning to look for the square: {e}"))?;
+            continue;
+        };
+        lost = 0;
+        let s = read()?;
+        if (sx - 640.0).abs() > 20.0 {
+            let before = (s.heading, sx);
+            let _ = turn_to(s.heading - (sx - 640.0) * per_px);
+            if let (Some((after_x, _)), Ok(after)) = (find()?, read()) {
+                let moved = after_x - before.1;
+                let turned = ((after.heading - before.0 + 540.0).rem_euclid(360.0) - 180.0).abs();
+                if moved.abs() > 20.0 && turned > 0.5 {
+                    per_px = (turned / moved.abs()).clamp(0.02, 0.2);
+                }
+            }
+            continue;
+        }
+        let far = if sy < 520.0 { 5.0 } else { 2.0 };
+        let rad = s.heading.to_radians();
+        let mut step = o.clone();
+        (step.x, step.y, step.radius, step.timeout) = (Some(s.player[0] + far * rad.cos()), Some(s.player[1] + far * rad.sin()), Some(0.6), 15);
+        let walked = goto(&step).unwrap_or_else(|e| e);
+        said.push(format!("square at ({sx:.0}, {sy:.0}), {far} m: {walked}"));
+        // Hardly moved: something in the way (a teammate), maybe in cover against it. Out
+        // of cover (Y only with that on offer: by a dropped weapon Y takes it), and 2.5 m aside,
+        // left and right in turn.
+        let after = read()?;
+        if (after.player[0] - s.player[0]).hypot(after.player[1] - s.player[1]) < 1.0 {
+            let (width, height, rgb) = win::capture(window)?;
+            if cover_icon(width, height, &rgb) {
+                send(&o.run_dir, "Y hold 0.2")?;
+                std::thread::sleep(Duration::from_millis(800));
+            }
+            sidestep += 1;
+            let side = rad + if sidestep % 2 == 1 { 90f64 } else { -90f64 }.to_radians();
+            (step.x, step.y, step.timeout) = (Some(after.player[0] + 2.5 * side.cos()), Some(after.player[1] + 2.5 * side.sin()), 8);
+            let aside = goto(&step).unwrap_or_else(|e| e);
+            said.push(format!("stuck, aside: {aside}"));
+        }
+    }
+    Ok(said.join("; "))
+}
+
+/// On the tactical map (GRAW 1, a 1280x720 frame scaled to the capture): the middle of the yellow
+/// destination square and of the white cursor X. With the destination's label frame up (over 600
+/// yellow pixels: its name above, a distance below) the square is the yellow between them, more
+/// than 40 rows from either; once ordered the square is all there is. Measured on five
+/// pictures: the square's middle is the same in both (913.5 and 914); the X
+/// stays at (896, 363) while the map pans under it.
+fn map_marks(width: u32, height: u32, rgb: &[u8]) -> Option<((f64, f64), (f64, f64))> {
+    let at = |x: u32, y: u32| {
+        let i = (((y * height / 720) as usize) * width as usize + (x * width / 1280) as usize) * 3;
+        (rgb[i], rgb[i + 1], rgb[i + 2])
+    };
+    let mut yellow = Vec::new();
+    for y in 90..640 {
+        for x in 620..1160 {
+            let (r, g, b) = at(x, y);
+            if r > 200 && g > 150 && b < 90 {
+                yellow.push((x, y));
+            }
+        }
+    }
+    let (top, bottom) = (yellow.iter().map(|p| p.1).min()?, yellow.iter().map(|p| p.1).max()?);
+    let square: Vec<(u32, u32)> = if yellow.len() > 600 {
+        yellow.into_iter().filter(|p| p.1 > top + 40 && p.1 + 40 < bottom).collect()
+    } else {
+        yellow
+    };
+    let mid = |v: &[(u32, u32)]| -> Option<(f64, f64)> {
+        let (x0, x1) = (v.iter().map(|p| p.0).min()?, v.iter().map(|p| p.0).max()?);
+        let (y0, y1) = (v.iter().map(|p| p.1).min()?, v.iter().map(|p| p.1).max()?);
+        Some(((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0))
+    };
+    let mut white = Vec::new();
+    for y in 330..400 {
+        for x in 860..930 {
+            let (r, g, b) = at(x, y);
+            if r > 225 && g > 225 && b > 225 {
+                white.push((x, y));
+            }
+        }
+    }
+    Some((mid(&square)?, mid(&white).unwrap_or((896.0, 363.0))))
+}
+
+/// Pans the tactical map (left stick) until the destination square sits `want` pixels right of and
+/// below the cursor, within 3. The order was taken with the square's middle 17.5 and 21.5 px right
+/// of the X and not at 22 and 22.5, nor right on it.
+/// Each push is on the axis further off, its length from the pixels per second the last push on
+/// that axis moved; a push that moved the square away turns that axis's
+/// stick round.
+fn map_onto(o: &Options, want: (f64, f64)) -> Result<String, String> {
+    let (id, _game) = game(&o.run_dir)?;
+    let window = win::main_window(id).ok_or("the game has no window to capture")?;
+    let measure = || -> Result<(f64, f64), String> {
+        let (width, height, rgb) = win::capture(window)?;
+        let ((sx, sy), (cx, cy)) = map_marks(width, height, &rgb).ok_or("no destination square on the map")?;
+        Ok((sx - cx - want.0, sy - cy - want.1))
+    };
+    let mut sign = [1.0f64, -1.0]; // stick x, stick y for a square right of / below the cursor
+    let mut speed = [100.0f64, 100.0]; // pixels per second at half stick: a guess, then measured
+    let mut err = measure()?;
+    let first = err;
+    for pushes in 0..20 {
+        if err.0.abs() <= 3.0 && err.1.abs() <= 3.0 {
+            return Ok(format!("square placed ({:+.1}, {:+.1} px off, from {:+.1}, {:+.1}) after {pushes} pushes", err.0, err.1, first.0, first.1));
+        }
+        let axis = if err.0.abs() >= err.1.abs() { 0 } else { 1 };
+        let off = if axis == 0 { err.0 } else { err.1 };
+        let hold = (off.abs() / speed[axis]).clamp(0.04, 0.4);
+        let push = sign[axis] * off.signum() * 0.5;
+        let (sx, sy) = if axis == 0 { (push, 0.0) } else { (0.0, push) };
+        send(&o.run_dir, &format!("stick {sx:.2} {sy:.2} 0 0 hold {hold:.2}"))?;
+        std::thread::sleep(Duration::from_millis((hold * 1000.0) as u64 + 700));
+        let now = measure()?;
+        let (before, after) = if axis == 0 { (err.0, now.0) } else { (err.1, now.1) };
+        let moved = (before - after) * off.signum(); // towards the cursor is positive
+        if moved < -1.0 {
+            sign[axis] = -sign[axis];
+        }
+        if moved.abs() > 1.0 {
+            speed[axis] = (moved.abs() / hold).clamp(10.0, 2000.0);
+        }
+        err = now;
+    }
+    Err(format!("square still {:+.1}, {:+.1} px off after 20 pushes (from {:+.1}, {:+.1})", err.0, err.1, first.0, first.1))
+}
+
+fn held(o: &Options) -> Result<&'static str, String> {
+    let (id, _game) = game(&o.run_dir)?;
+    let window = win::main_window(id).ok_or("the game has no window to capture")?;
+    let (width, height, rgb) = win::capture(window)?;
+    Ok(weapon_in_hand(width, height, &rgb))
+}
+
+/// Weapon switches (hold B, B+UP: one place along the list) until the HUD shows `want`. B+UP does
+/// nothing while a radio video is up (the grenades stayed), so it is tried
+/// again; the list goes on round (the Zeus, then the pistol; once it took five:
+/// grenade, grenade, rifle, grenade, grenade, Zeus).
+fn switch_to(o: &Options, want: &str) -> Result<String, String> {
+    let mut seen = Vec::new();
+    for _ in 0..9 {
+        let now = held(o)?;
+        seen.push(now);
+        if now == want {
+            return Ok(format!("{want} in hand ({})", seen.join(" > ")));
+        }
+        send(&o.run_dir, "B hold 2.5")?;
+        std::thread::sleep(Duration::from_millis(1500)); // B+UP inside the B hold, as the plan had it
+        send(&o.run_dir, "B+UP hold 0.3")?;
+        std::thread::sleep(Duration::from_millis(5000)); // the switch's animation
+    }
+    Err(format!("no {want} after 8 switches ({})", seen.join(" > ")))
 }
 
 /// The average draws per frame in a frame stats line.
@@ -491,11 +931,51 @@ pub fn number(text: &str) -> Result<u64, String> {
 /// end of guest memory.
 fn memory(o: &Options, length: u64, write: bool) -> Result<(Process, u64, u64), String> {
     let process = game_memory(&o.run_dir, write)?;
-    let address = number(o.address.as_deref().unwrap_or_default())?;
+    let base = guest_base(&o.run_dir)?;
+    let address = address(&process, base, o.address.as_deref().unwrap_or_default())?;
     if address.checked_add(length).is_none_or(|end| end > GUEST_END) {
         return Err("past the end of guest memory (32-bit addresses)".into());
     }
-    Ok((process, guest_base(&o.run_dir)?, address))
+    Ok((process, base, address))
+}
+
+/// A guest address: a number, or a pointer path such as [[0x82653E40]+0x10]+0x1DC.
+fn address(process: &Process, base: u64, text: &str) -> Result<u64, String> {
+    if !text.contains('[') {
+        return number(text);
+    }
+    let read = |a: u32| {
+        let mut word = [0u8; 4];
+        process.read(base + a as u64, &mut word).then(|| u32::from_be_bytes(word))
+    };
+    crate::pointers::resolve(text, &read).map(u64::from)
+}
+
+/// Pointer paths from the program's image to a guest address (see pointers.rs). Each level is a
+/// pass over all guest memory.
+fn pointers(o: &Options) -> Result<String, String> {
+    let (process, base, target) = memory(o, 4, false)?;
+    // A path starts in the image's data: in its code, instruction words only look like pointers.
+    let (id, _) = game(&o.run_dir)?;
+    let program = crate::watch::program_base(id).ok_or("the program's load address was not found")?;
+    let table = function_table(&process, program)?;
+    let code = (table.values().min().copied().unwrap_or(0), table.values().max().copied().unwrap_or(0) + 0x1000);
+    let depth = o.depth.unwrap_or(3);
+    let max_offset = number(o.offset.as_deref().unwrap_or("0x400"))? as u32;
+    let mut pass = |targets: &[u32]| {
+        crate::pointers::holders(targets, max_offset, 64, &mut |f| {
+            each_readable(&process, base, 0, SCAN_END, |at, chunk| {
+                for (i, bytes) in chunk.as_chunks::<4>().0.iter().enumerate() {
+                    f((at + 4 * i as u64) as u32, u32::from_be_bytes(*bytes));
+                }
+            });
+        })
+    };
+    let paths = crate::pointers::search(target as u32, depth, code, &mut pass);
+    if paths.is_empty() {
+        return Ok(format!("no path of up to {depth} links from the image to 0x{target:08X}"));
+    }
+    Ok(paths.iter().take(50).cloned().collect::<Vec<_>>().join("\n"))
 }
 
 /// Guest memory: to a file, or as hex lines of 16 bytes. Unreadable pages of a file read come out as
@@ -1088,6 +1568,15 @@ impl StateWait {
 }
 
 /// Until a script state matching the pattern has been entered (at once if one already was).
+/// Whether a state matching the pattern has entered (one full scan of the scripts, no waiting).
+fn state_entered(o: &Options, pattern: &str) -> Result<bool, String> {
+    let pattern = Pattern::new(pattern).map_err(|e| format!("bad state: {e}"))?;
+    let process = game_memory(&o.run_dir, false)?;
+    let base = guest_base(&o.run_dir)?;
+    let (found, _) = script_states(&process, base, script_range(o)?);
+    Ok(found.iter().any(|s| s.entered && pattern.is_match(&s.name)))
+}
+
 fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
     let pattern = Pattern::new(pattern).map_err(|e| format!("bad --state: {e}"))?;
     let scripts = script_range(o)?;
@@ -1145,6 +1634,1331 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
     }
 }
 
+/// The generated code's guest functions by host address (see watch.rs), from the program's image
+/// in memory at `image_base`; its size is in its PE header.
+fn function_table(process: &Process, image_base: u64) -> Result<std::collections::BTreeMap<u64, u32>, String> {
+    let mut header = [0u8; 0x400];
+    if !process.read(image_base, &mut header) {
+        return Err("the program's image cannot be read".into());
+    }
+    let pe = u32::from_le_bytes(header[0x3C..0x40].try_into().unwrap_or_default()) as usize;
+    let size = header.get(pe + 0x50..pe + 0x54).map(|b| u32::from_le_bytes(b.try_into().unwrap_or_default()))
+        .ok_or("the program's PE header is not readable")? as usize;
+    let mut image = vec![0u8; size];
+    for (i, page) in image.chunks_mut(0x1000).enumerate() {
+        process.read(image_base + 0x1000 * i as u64, page); // pages that can't be read stay zero
+    }
+    let table = crate::watch::function_table(&image, image_base);
+    if table.is_empty() {
+        return Err("the program's table of guest functions was not found".into());
+    }
+    Ok(table)
+}
+
+/// Which guest functions write a guest address, for a few seconds (the game is attached as by a
+/// debugger meanwhile, then let go).
+fn watch(o: &Options) -> Result<String, String> {
+    let length = number(o.length.as_deref().unwrap_or("4"))?;
+    if ![1, 2, 4, 8].contains(&length) {
+        return Err("--length is 1, 2, 4 or 8 to watch".into());
+    }
+    let (process, base, address) = memory(o, length, false)?;
+    if address % length != 0 {
+        return Err(format!("a watched address is a multiple of its length ({length})"));
+    }
+    let (id, _) = game(&o.run_dir)?;
+    let seconds = o.seconds.unwrap_or(10);
+    if o.most == Some(0) {
+        return Err("--most is 1 or more".into());
+    }
+    let (hits, image_base) = crate::watch::writers(id, base + address, length, seconds, o.most.unwrap_or(1000))?;
+    let table = function_table(&process, image_base)?;
+    let total: usize = hits.values().sum();
+    let mut lines = vec![format!("{total} writes to 0x{address:08X} in {seconds} s at most")];
+    for (function, n) in crate::watch::by_function(&table, &hits) {
+        match function {
+            Some(g) => lines.push(format!("{n:6} sub_{g:08X}")),
+            None => lines.push(format!("{n:6} outside the game's code (the SDK or Windows)")),
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
+/// The GRAW 1 object that holds the player's position and the camera's matrix, as a pointer path.
+/// Found in training: it resolved in fresh runs, at the start and in cover. Read only the copies
+/// below: other spots in the object are scratch the game reuses during a frame, and read wrong now
+/// and then.
+const GRAW1_OBJECT: &str = "[[[0x826671C4]+0x2EC]+0x2F0]";
+/// The player's position (x, y, z; z up): read the same in 200 samples standing still.
+const PLAYER_OFFSET: u64 = 0x3F4;
+/// The camera's matrix: three rotation rows of four floats (the fourth unused), then the position
+/// (x, y, z): see View::read for which column is where the view looks. The position read there sat
+/// beside the player in cover, as the camera should. Never read wrong in 60 samples.
+const CAMERA_MATRIX_OFFSET: u64 = 0x2CC;
+/// Another copy of both, for runs where GRAW1_OBJECT leads elsewhere (two of three fresh runs on
+/// 2026-12-02: its first word held a different object). Found with `views` and `pointers` in a run
+/// where both resolved: this copy's camera followed a turn (heading and position agreed with
+/// GRAW1_OBJECT's), and its player matched to the centimetre. Several static words lead to it.
+const GRAW1_OBJECT_2: &str = "[[0x82653E40]+0xF0]";
+/// Ways to GRAW1_OBJECT's object, tried in turn. In two runs (2026-12-02) it sat at
+/// the same address, and in one, where GRAW1_OBJECT led elsewhere after a few minutes, the
+/// word at 0x82653E3C held its address. None held through every run: the reads are checked (a
+/// rotation, the camera beside the player) and the first that passes is used.
+const GRAW1_OBJECT_ALSO: [&str; 3] = [GRAW1_OBJECT, "[0x82653E3C]", "0x40126358"];
+const PLAYER_OFFSET_2: u64 = 0x5D0;
+const CAMERA_MATRIX_OFFSET_2: u64 = 0x50;
+
+/// GRAW 1: a list the program's data points to, of the characters in the level (the player and the
+/// enemies spawned so far, dead ones too): the word at this path is the first of an array of object
+/// addresses that ends with a zero. Found in training, with one enemy patrolling 29 m away.
+const GRAW1_ACTORS: &str = "[[0x828F1820]]";
+/// A character's position in its object (x, y, z, then 1.0): it moved with the patrolling enemy,
+/// and the player's entry sat within half a metre of the player's position.
+const ACTOR_POSITION: u64 = 0x290;
+
+/// Whether 16 bytes are a position as the characters keep it (x, y, z, then 1.0) within `radius`
+/// of `at` across and 3 m of it up or down.
+fn position_near(bytes: &[u8], at: [f64; 3], radius: f64) -> Option<[f64; 3]> {
+    let f: Vec<f64> = bytes.as_chunks::<4>().0.iter().take(4).map(|b| f32::from_be_bytes(*b) as f64).collect();
+    (f.len() == 4 && f[3] == 1.0 && (f[0] - at[0]).hypot(f[1] - at[1]) <= radius && (f[2] - at[2]).abs() <= 3.0).then(|| [f[0], f[1], f[2]])
+}
+
+/// Every position in guest memory laid out as the characters keep theirs, near `at` (see
+/// position_near).
+fn positions_near(process: &Process, base: u64, at: [f64; 3], radius: f64) -> Vec<(u64, [f64; 3])> {
+    let mut found = Vec::new();
+    each_readable(process, base, 0, SCAN_END, |from, chunk| {
+        for i in (0..chunk.len().saturating_sub(16)).step_by(16) {
+            if let Some(p) = position_near(&chunk[i..i + 16], at, radius) {
+                found.push((from + i as u64, p));
+            }
+        }
+    });
+    found
+}
+
+/// Where people not in the character list lie, the wounded teammate among them (the squad is not
+/// in the list). Once he showed as 17 positions within a metre, 0.0 to 0.35 above `feet`, the
+/// ground's height there. Left out: positions within 2 m of anyone in the list (the dead lie there
+/// too), within 1.5 m of the player, and the upright (positions 0.6 to 1.65 above the feet within
+/// half a metre: a try took the standing squad's feet first). Of the rest, the middle of each
+/// densest metre with at least 3 in it, and its count, densest first.
+fn lying_clusters(found: &[[f64; 3]], listed: &[[f64; 3]], player: [f64; 3], feet: f64) -> Vec<([f64; 3], usize)> {
+    let near = |a: &[f64; 3], b: &[f64; 3]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let upright = |p: &[f64; 3]| found.iter().any(|q| near(p, q) <= 0.5 && q[2] > feet + 0.6 && q[2] < feet + 1.65);
+    let mut low: Vec<[f64; 3]> = found.iter()
+        .filter(|p| p[2] >= feet - 0.1 && p[2] <= feet + 0.5 && listed.iter().all(|l| near(p, l) >= 2.0))
+        .filter(|p| near(p, &player) >= 1.5 && !upright(p))
+        .copied()
+        .collect();
+    let mut clusters = Vec::new();
+    loop {
+        let around = |c: &[f64; 3]| low.iter().filter(|p| near(p, c) <= 1.0).copied().collect::<Vec<_>>();
+        let Some(best) = low.iter().map(around).max_by_key(|g| g.len()).filter(|g| g.len() >= 3) else { break };
+        let n = best.len() as f64;
+        let mid = [0, 1, 2].map(|k| best.iter().map(|p| p[k]).sum::<f64>() / n);
+        // Everything within 1.5 m of it is the same body.
+        low.retain(|p| near(p, &mid) > 1.5);
+        clusters.push((mid, best.len()));
+    }
+    clusters
+}
+
+/// Every position in guest memory laid out as the characters keep theirs (x, y, z, 1.0; 16-byte
+/// aligned) within --radius m (6) of the player: the list at GRAW1_ACTORS leaves out the squad,
+/// and their objects are not like the player's, so they are looked for by place.
+fn characters(o: &Options) -> Result<String, String> {
+    let (process, base) = sight(o)?;
+    // Read again for up to 3 s: one read caught mid-frame fails.
+    let view = View::new(&process, base, o);
+    let me = (0..100)
+        .find_map(|_| view.read().or_else(|| {
+            std::thread::sleep(Duration::from_millis(30));
+            None
+        }))
+        .ok_or("the player cannot be read")?
+        .player;
+    let radius = o.radius.unwrap_or(6.0);
+    let found = positions_near(&process, base, me, radius);
+    let mut lines = vec![format!("player ({:.2}, {:.2}, {:.2}); {} positions within {radius} m", me[0], me[1], me[2], found.len())];
+    lines.extend(found.iter().map(|(a, p)| format!("0x{a:08X} ({:.2}, {:.2}, {:.2})", p[0], p[1], p[2])));
+    Ok(lines.join("\n"))
+}
+
+/// The characters' positions, from the list at GRAW1_ACTORS.
+fn actors(process: &Process, base: u64) -> Result<Vec<(u32, [f64; 3])>, String> {
+    let list = address(process, base, GRAW1_ACTORS)?;
+    let mut words = [0u8; 4 * 64];
+    if !process.read(base + list, &mut words) {
+        return Err("the character list cannot be read".into());
+    }
+    let mut found = Vec::new();
+    for word in words.as_chunks::<4>().0.iter().map(|w| u32::from_be_bytes(*w)) {
+        if word == 0 {
+            break;
+        }
+        let mut bytes = [0u8; 16];
+        if !process.read(base + word as u64 + ACTOR_POSITION, &mut bytes) {
+            continue;
+        }
+        let f: Vec<f64> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_be_bytes(*b) as f64).collect();
+        if f[3] == 1.0 && f[..3].iter().all(|c| c.is_finite()) {
+            found.push((word, [f[0], f[1], f[2]]));
+        }
+    }
+    Ok(found)
+}
+
+/// Aims (LT held) from the camera at a world point, to within 0.3 degrees.
+fn aim_at(o: &Options, view: &View, target: [f64; 3]) -> Result<String, String> {
+    aim_within(o, view, target, 0.3, 15, true)
+}
+
+/// `pitch_first` (aim-at): a pitch more than 5 degrees off is also turned unaimed first, and the
+/// aimed turn pushes harder when it stalls. Aimed through a
+/// scope the view pitches slowly and the smallest pushes don't move it at all (stuck
+/// 1.5 degrees low on a crate); but in cover it drops the lean (fire-at goes without it).
+fn aim_within(o: &Options, view: &View, target: [f64; 3], tolerance: f64, seconds: u64, pitch_first: bool) -> Result<String, String> {
+    let read = || (0..100) // 3 s: leaned and aimed the view drops out for a second at times
+        .find_map(|_| view.read().or_else(|| {
+            std::thread::sleep(Duration::from_millis(30));
+            None
+        }))
+        .ok_or("the player or the view cannot be read");
+    let angles = |s: &Sight| {
+        let (dx, dy, dz) = (target[0] - s.camera[0], target[1] - s.camera[1], target[2] - s.camera[2]);
+        (dy.atan2(dx).to_degrees(), dz.atan2(dx.hypot(dy)).to_degrees())
+    };
+    let s = read()?;
+    let (yaw, pitch) = angles(&s);
+    let mut step = o.clone();
+    // Far off in heading, unaimed first: aimed, some weapons (the rocket launcher) turn the view
+    // very slowly. Not for pitch alone: in cover that drops the lean, and the aimed turn after it
+    // starts while the lean animation still moves the camera.
+    let off = (yaw - s.heading + 540.0).rem_euclid(360.0) - 180.0;
+    if off.abs() > 15.0 || (pitch_first && (pitch - s.pitch).abs() > 5.0) {
+        (step.yaw, step.pitch, step.aim) = (Some(yaw), Some(pitch), false);
+        step.tolerance = Some(2.0);
+        step.timeout = 8;
+        let _ = turn(&step); // the aimed turn below says whether it got there
+    }
+    step.aim = true;
+    // The angles from where the camera is once aimed: leaning out of cover moves it (aimed from
+    // the unleaned camera, a run ended a degree off and missed a box 16 m away).
+    send(&o.run_dir, "trigger 1 0 hold 1.5")?;
+    std::thread::sleep(Duration::from_millis(800));
+    let (yaw, pitch) = angles(&read()?);
+    (step.yaw, step.pitch, step.aim) = (Some(yaw), Some(pitch), true);
+    step.tolerance = Some(tolerance);
+    step.timeout = seconds;
+    // aim-at (the scoped crate) is where the view stalls short; fire-at in cover goes without.
+    step.push_harder = pitch_first;
+    let done = turn(&step)?;
+    // Turning moves the camera a little too: once more from where it is now, if that is off.
+    let (yaw2, pitch2) = angles(&read()?);
+    if ((yaw2 - yaw + 540.0).rem_euclid(360.0) - 180.0).abs() > tolerance || (pitch2 - pitch).abs() > tolerance {
+        (step.yaw, step.pitch) = (Some(yaw2), Some(pitch2));
+        return turn(&step);
+    }
+    Ok(done)
+}
+
+/// The character standing nearest (x, y) within the radius. Standing (about 1.8 here) or
+/// crouching: the dead lie at about 0.45. Not the player (in the list too): none within 2 m of
+/// `player`, when it was read.
+fn nearest_standing(all: Vec<(u32, [f64; 3])>, near: (f64, f64), radius: f64, player: Option<[f64; 3]>) -> Option<(u32, [f64; 3])> {
+    let from = |p: &[f64; 3]| (p[0] - near.0).hypot(p[1] - near.1);
+    let me = |p: &[f64; 3]| player.is_some_and(|m| (p[0] - m[0]).hypot(p[1] - m[1]) < 2.0);
+    // Nor the entries about 117 m up that wander the map (not people on the ground): one inside
+    // the circle had order-at aim 66 degrees up.
+    let level = |p: &[f64; 3]| player.map_or(p[2] < 50.0, |m| (p[2] - m[2]).abs() < 15.0);
+    all.into_iter().filter(|(_, p)| p[2] > 1.0 && from(p) <= radius && !me(p) && level(p)).min_by(|(_, a), (_, b)| from(a).total_cmp(&from(b)))
+}
+
+/// Aims at the character standing nearest (x, y) and orders the squad onto it (UP, aim held), as
+/// the tutorial asks at objective 6: shot at from here, an enemy behind a block of pallets took 40
+/// rounds and lived.
+fn order_at(o: &Options, near: (f64, f64), radius: f64) -> Result<String, String> {
+    let (process, base) = sight(o)?;
+    let view = View::new(&process, base, o);
+    // Looked for again for up to 15 s: 1.6 s after Enemies_Spawn the patrol was not in the list
+    // yet.
+    let clock = Instant::now();
+    let (_, target) = loop {
+        if let Some(found) = nearest_standing(actors(&process, base)?, near, radius, view.read().map(|s| s.player)) {
+            break found;
+        }
+        if clock.elapsed() >= Duration::from_secs(15) {
+            // Not a failure: a later order round may find its circle empty; the fire-at after
+            // it is what is checked.
+            return Ok(format!("nobody standing within {radius} m of ({}, {}) in 15 s: no order", near.0, near.1));
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    send(&o.run_dir, "trigger 1 0 hold 0.7")?;
+    std::thread::sleep(Duration::from_millis(500));
+    let mut o = o.clone();
+    o.aim = true;
+    // Tried again after a pause: a radio call's video over the view, or being hit, keeps it unread
+    // for seconds at a time.
+    let mut aimed = aim_within(&o, &view, [target[0], target[1], target[2] - 0.25], 0.5, 20, false);
+    for _ in 0..3 {
+        if !aimed.as_ref().is_err_and(|e| e.contains("cannot be read")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+        aimed = aim_within(&o, &view, [target[0], target[1], target[2] - 0.25], 0.5, 20, false);
+    }
+    let aimed = aimed?;
+    send(&o.run_dir, "trigger 1 0 hold 1.5")?;
+    send(&o.run_dir, "UP hold 0.2")?; // the driver merges the two: UP with the aim held
+    std::thread::sleep(Duration::from_millis(1500));
+    Ok(format!("ordered onto ({:.2}, {:.2}, {:.2}): {aimed}", target[0], target[1], target[2]))
+}
+
+/// Objective 6's heal: the bodies lying within the radius of (x, y) that are not in the character
+/// list (lying_clusters, the feet 2 m below the player), nearest the player first: the wounded
+/// teammate lay 2.5 to 5 m from where the player holds. To 0.7 m of each (at
+/// most ten), facing it; then onto it if the heal icon (heal_icon) is not up. Y only with the icon
+/// up, 3 times 2.5 s apart, until the step's until is met.
+fn heal_near(o: &Options, near: (f64, f64), radius: f64, reached: &AtomicBool) -> Result<String, String> {
+    let (process, base) = sight(o)?;
+    let view = View::new(&process, base, o);
+    let (id, _game) = game(&o.run_dir)?;
+    let window = win::main_window(id).ok_or("the game has no window to capture")?;
+    let read = || (0..100)
+        .find_map(|_| view.read().or_else(|| {
+            std::thread::sleep(Duration::from_millis(30));
+            None
+        }))
+        .ok_or("the player cannot be read".to_string());
+    let s = read()?;
+    let feet = s.player[2] - 2.0;
+    let found: Vec<[f64; 3]> = positions_near(&process, base, [near.0, near.1, feet], radius).into_iter().map(|(_, p)| p).collect();
+    let listed: Vec<[f64; 3]> = actors(&process, base)?.into_iter().map(|(_, p)| p).collect();
+    let from = |p: &[f64; 3]| (p[0] - s.player[0]).hypot(p[1] - s.player[1]);
+    let mut lying: Vec<[f64; 3]> = lying_clusters(&found, &listed, s.player, feet).into_iter().map(|(p, _)| p).collect();
+    lying.sort_by(|a, b| from(a).total_cmp(&from(b)));
+    lying.truncate(10);
+    if lying.is_empty() {
+        return Err(format!("nobody lying within {radius} m of ({}, {})", near.0, near.1));
+    }
+    let at = |v: &[[f64; 3]]| v.iter().map(|p| format!("({:.2}, {:.2}, {:.2})", p[0], p[1], p[2])).collect::<Vec<_>>().join(", ");
+    let mut said = vec![format!("lying: {}", at(&lying))];
+    // To `short` of it on the line from the player, facing it (a pitch as aim_within reckons one,
+    // from the camera); then whether the heal icon is up.
+    let visit = |down: &[f64; 3], short: f64| -> Result<(String, bool), String> {
+        let s = read()?;
+        let (dx, dy) = (down[0] - s.player[0], down[1] - s.player[1]);
+        let k = ((dx.hypot(dy) - short) / dx.hypot(dy)).max(0.0);
+        let mut step = o.clone();
+        (step.x, step.y, step.radius, step.timeout) = (Some(s.player[0] + dx * k), Some(s.player[1] + dy * k), Some(0.3), 30);
+        let walked = goto(&step).unwrap_or_else(|e| e);
+        // Walked into a wall by a body, the player can end in cover, where he neither turns to it nor
+        // heals: out of it first (Y only with that on offer).
+        let (width, height, rgb) = win::capture(window)?;
+        if cover_icon(width, height, &rgb) {
+            send(&o.run_dir, "Y hold 0.2")?;
+            std::thread::sleep(Duration::from_millis(800));
+        }
+        let s = read()?;
+        let (dx, dy, dz) = (down[0] - s.camera[0], down[1] - s.camera[1], down[2] - s.camera[2]);
+        let mut face = o.clone();
+        (face.yaw, face.pitch, face.tolerance, face.aim, face.timeout) =
+            (Some(dy.atan2(dx).to_degrees()), Some(dz.atan2(dx.hypot(dy)).to_degrees().max(-45.0)), Some(5.0), false, 8);
+        let faced = turn(&face).unwrap_or_else(|e| e);
+        std::thread::sleep(Duration::from_millis(300));
+        let (width, height, rgb) = win::capture(window)?;
+        Ok((format!("{walked}; {faced}"), heal_icon(width, height, &rgb)))
+    };
+    for (i, down) in lying.iter().enumerate() {
+        if reached.load(Ordering::SeqCst) {
+            break;
+        }
+        let (mut how, mut icon) = visit(down, 0.7)?;
+        if !icon && !reached.load(Ordering::SeqCst) {
+            let (closer, up) = visit(down, 0.0)?;
+            (how, icon) = (format!("{how}; onto it: {closer}"), up);
+        }
+        let mut pic = o.clone();
+        pic.name = Some(format!("heal-{}.png", i + 1));
+        let _ = shot(&pic);
+        let mut presses = 0;
+        while icon && !reached.load(Ordering::SeqCst) && presses < 3 {
+            send(&o.run_dir, "Y hold 0.3")?;
+            presses += 1;
+            std::thread::sleep(Duration::from_millis(2500));
+        }
+        said.push(format!("by ({:.2}, {:.2}): {how}; {}", down[0], down[1], if icon { format!("heal icon, Y {presses}x") } else { "no heal icon".into() }));
+    }
+    Ok(said.join("; "))
+}
+
+/// Objective 6's heal by the squad: the player looks at each body lying within the radius of (x, y)
+/// (as heal_near finds them), nearest first, and presses UP, which orders a teammate to heal the
+/// one looked at. No walking. Each gets 6 s for the step's until.
+fn order_heal(o: &Options, near: (f64, f64), radius: f64, reached: &AtomicBool) -> Result<String, String> {
+    let (process, base) = sight(o)?;
+    let view = View::new(&process, base, o);
+    let read = || (0..100)
+        .find_map(|_| view.read().or_else(|| {
+            std::thread::sleep(Duration::from_millis(30));
+            None
+        }))
+        .ok_or("the player cannot be read".to_string());
+    let s = read()?;
+    let feet = s.player[2] - 2.0;
+    let found: Vec<[f64; 3]> = positions_near(&process, base, [near.0, near.1, feet], radius).into_iter().map(|(_, p)| p).collect();
+    let listed: Vec<[f64; 3]> = actors(&process, base)?.into_iter().map(|(_, p)| p).collect();
+    let from = |p: &[f64; 3]| (p[0] - s.player[0]).hypot(p[1] - s.player[1]);
+    let mut lying: Vec<[f64; 3]> = lying_clusters(&found, &listed, s.player, feet).into_iter().map(|(p, _)| p).collect();
+    lying.sort_by(|a, b| from(a).total_cmp(&from(b)));
+    lying.truncate(10);
+    if lying.is_empty() {
+        return Err(format!("nobody lying within {radius} m of ({}, {})", near.0, near.1));
+    }
+    let mut said = Vec::new();
+    for (i, down) in lying.iter().enumerate() {
+        if reached.load(Ordering::SeqCst) {
+            break;
+        }
+        let s = read()?;
+        let (dx, dy, dz) = (down[0] - s.camera[0], down[1] - s.camera[1], down[2] - s.camera[2]);
+        let mut face = o.clone();
+        (face.yaw, face.pitch, face.tolerance, face.aim, face.timeout) =
+            (Some(dy.atan2(dx).to_degrees()), Some(dz.atan2(dx.hypot(dy)).to_degrees().max(-45.0)), Some(3.0), false, 8);
+        let faced = turn(&face).unwrap_or_else(|e| e);
+        std::thread::sleep(Duration::from_millis(500));
+        let mut pic = o.clone();
+        pic.name = Some(format!("order-heal-{}.png", i + 1));
+        let _ = shot(&pic);
+        send(&o.run_dir, "UP hold 0.2")?;
+        let clock = Instant::now();
+        while !reached.load(Ordering::SeqCst) && clock.elapsed() < Duration::from_secs(6) {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        said.push(format!("({:.2}, {:.2}, {:.2}) {:.1} m off: {faced}; UP", down[0], down[1], down[2], from(down)));
+    }
+    Ok(said.join("; "))
+}
+
+/// Shoots `shots` times at the living character nearest (x, y) within the radius, aiming anew
+/// before each shot (an enemy on patrol moves). The aim is from the camera to the character.
+fn fire_at(o: &Options, near: (f64, f64), shots: usize, radius: f64, reached: &AtomicBool) -> Result<String, String> {
+    let (process, base) = sight(o)?;
+    let view = View::new(&process, base, o);
+    send(&o.run_dir, "trigger 1 0 hold 0.7")?; // aim (LT) before the first shot
+    std::thread::sleep(Duration::from_millis(500));
+    let mut o = o.clone();
+    o.aim = true;
+    let o = &o;
+    let mut last = String::new();
+    let mut fired = 0;
+    // The character shot at, kept while it stands (above 1 m: the dead lie at about 0.45); then
+    // whoever stands nearest within the radius (6 m unless given): objective 2 has two enemies,
+    // 3.4 m apart; a patrol walks. Not a list of the downed: hit, an enemy reads below 1 m
+    // for a moment and gets up (left standing, struck off after one shot).
+    let mut locked: Option<u32> = None;
+    for _ in 0..shots {
+        if reached.load(Ordering::SeqCst) {
+            break; // the step's until is met: the target is down
+        }
+        let all = actors(&process, base)?;
+        let kept = locked.and_then(|id| all.iter().find(|(a, _)| *a == id).copied());
+        let standing = kept.filter(|(_, p)| p[2] > 1.0).or_else(|| nearest_standing(all, near, radius, view.read().map(|s| s.player)));
+        // Nobody standing just now (all hit at once, or getting up): a look again shortly; the
+        // step's until bounds it.
+        let Some((id, target)) = standing else {
+            std::thread::sleep(Duration::from_millis(500));
+            continue;
+        };
+        fired += 1;
+        locked = Some(id);
+        // A little below the position: aimed at it, shots went over a crouching enemy.
+        // The first aim gets the time it needs: aimed, the view pitches only about 10 degrees a
+        // second, and with 2 s the shots went out at the sky. After that the target moves only a
+        // little between shots: near enough is enough, and a shot goes out even if the aim is late.
+        // 5 s, not 2: aim_within holds LT 0.8 s first, and with 2 s half the later aims ran out
+        // (reported as an unreadable view: a failed read past the time) and missed.
+        let seconds = if fired == 1 { 20 } else { 5 };
+        let aimed = aim_within(o, &view, [target[0], target[1], target[2] - 0.25], 0.5, seconds, false);
+        // Each shot on its own line: a failed step says nothing of where its shots went.
+        eprintln!("    shot {fired} at ({:.2}, {:.2}, {:.2}): {}", target[0], target[1], target[2], aimed.unwrap_or_else(|e| e));
+        // LT with the shot and after it: a gap in LT drops the lean out of cover.
+        send(&o.run_dir, "trigger 1 1 hold 0.15")?;
+        send(&o.run_dir, "trigger 1 0 hold 1.5")?;
+        std::thread::sleep(Duration::from_millis(600)); // the next shot
+        last = format!("at ({:.2}, {:.2}, {:.2})", target[0], target[1], target[2]);
+    }
+    if fired == 0 {
+        // Who there was instead: an until never met with nobody standing needs telling apart.
+        let all = actors(&process, base)?;
+        let list = all.iter().map(|(_, p)| format!("({:.1}, {:.1}, {:.1})", p[0], p[1], p[2])).collect::<Vec<_>>().join(", ");
+        return Ok(format!("0 shots: nobody standing within {radius} m; characters {list}"));
+    }
+    Ok(format!("{fired} shots, the last {last}"))
+}
+
+/// What the tools read of the player and the view.
+#[derive(Clone, Copy, Debug)]
+pub struct Sight {
+    pub player: [f64; 3],
+    pub camera: [f64; 3],
+    /// Where the view looks, in degrees counter-clockwise from +x, seen from above.
+    pub heading: f64,
+    /// Up or down, in degrees.
+    pub pitch: f64,
+    /// Which of the View's layouts it was read from.
+    pub source: usize,
+}
+
+/// Reads the player and the view through the object's pointer path, each time anew: GRAW 1's two
+/// known copies in turn, or the --object given (with GRAW1_OBJECT's offsets).
+struct View<'a> {
+    process: &'a Process,
+    base: u64,
+    layouts: Vec<(String, u64, u64)>,
+    /// The layouts from here on are the fixed address, read only near `last` (see read).
+    fixed_from: usize,
+    /// The heading and player of the last reading taken.
+    last: std::cell::Cell<Option<(f64, [f64; 3])>>,
+}
+
+impl<'a> View<'a> {
+    fn new(process: &'a Process, base: u64, o: &Options) -> View<'a> {
+        let (layouts, fixed_from) = match &o.object {
+            Some(path) => (vec![(path.clone(), PLAYER_OFFSET, CAMERA_MATRIX_OFFSET)], 1),
+            None => {
+                // The fixed address last: it is the one that can hold some other object that
+                // passes the checks (a push read 90 degrees apart from layout 1, and
+                // both runs' fire-at swung off the enemy; it showed in neither run that killed
+                // it). The pointer paths read the same as each other.
+                let (fixed, paths): (Vec<&str>, Vec<&str>) = GRAW1_OBJECT_ALSO.iter().partition(|p| !p.starts_with('['));
+                let mut l: Vec<(String, u64, u64)> = paths.iter()
+                    .map(|p| (p.to_string(), PLAYER_OFFSET, CAMERA_MATRIX_OFFSET)).collect();
+                l.push((GRAW1_OBJECT_2.into(), PLAYER_OFFSET_2, CAMERA_MATRIX_OFFSET_2));
+                l.extend(fixed.iter().map(|p| (p.to_string(), PLAYER_OFFSET, CAMERA_MATRIX_OFFSET)));
+                let fixed_from = l.len() - fixed.len();
+                (l, fixed_from)
+            }
+        };
+        View { process, base, layouts, fixed_from, last: std::cell::Cell::new(None) }
+    }
+
+    fn floats<const N: usize>(&self, at: u64) -> Option<[f64; N]> {
+        let mut bytes = vec![0u8; 4 * N];
+        self.process.read(self.base + at, &mut bytes).then_some(())?;
+        let mut v = [0.0; N];
+        for (i, f) in v.iter_mut().enumerate() {
+            *f = f32::from_be_bytes(bytes[4 * i..4 * i + 4].try_into().ok()?) as f64;
+        }
+        v.iter().all(|c| c.is_finite()).then_some(v)
+    }
+
+    /// The layouts in order, the first that reads. The pointer paths read the same view
+    /// (side by side at a cover edge); the fixed address, now last, read 90 degrees apart at times.
+    /// Kept to the one that read last, one failed read of layout 0 kept a whole
+    /// run off it, so layout 0 is tried first every time. `source` says which one read.
+    fn read(&self) -> Option<Sight> {
+        // The fixed address only while it agrees with the last reading (30 degrees, 1 m): once
+        // the paths failed for a moment, the fixed address read heading 84.7 with the enemy at 157,
+        // and the turn on it ended with the view on the floor; but in cover the paths can stay
+        // unread for seconds (take-cover failed when the fixed address was never read).
+        for (i, (path, player, camera)) in self.layouts.iter().enumerate() {
+            let Some(mut s) = self.read_at(path, *player, *camera) else { continue };
+            if let (true, Some((heading, at))) = (i >= self.fixed_from, self.last.get()) {
+                let off = ((s.heading - heading + 540.0).rem_euclid(360.0) - 180.0).abs();
+                if off > 30.0 || (s.player[0] - at[0]).hypot(s.player[1] - at[1]) > 1.0 {
+                    continue;
+                }
+            }
+            s.source = i;
+            self.last.set(Some((s.heading, s.player)));
+            return Some(s);
+        }
+        None
+    }
+
+    fn read_at(&self, path: &str, player_offset: u64, camera_offset: u64) -> Option<Sight> {
+        let object = address(self.process, self.base, path).ok()?;
+        let player: [f64; 3] = self.floats(object + player_offset)?;
+        // Three rotation rows of four floats (the fourth unused), then the position.
+        let m: [f64; 15] = self.floats(object + camera_offset)?;
+        // A path that leads to some other object can still hold a rotation by chance: the camera
+        // must also sit by the player.
+        let apart = (m[12] - player[0]).hypot(m[13] - player[1]).hypot(m[14] - player[2]);
+        (apart < 5.0).then_some(())?;
+        // The second row is where the view looks, in the world (x, y, z up); the first is the view's
+        // side, always level. Measured holding the stick up at headings 0, 90, 180 and -90 in the
+        // open: the second row's z rose with the view at every heading. (The first column's z,
+        // read before, is the up row's x: its sign turned with the heading past 90 degrees.)
+        let forward = [m[4], m[5], m[6]];
+        // A matrix caught while the game rewrites that memory mid-frame isn't a rotation: refuse it
+        // (two rows of unit length at right angles, within a little).
+        let (r0, r1) = ([m[0], m[1], m[2]], forward);
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let unit = |v: [f64; 3]| (dot(v, v) - 1.0).abs() < 0.02;
+        (unit(r0) && unit(r1) && dot(r0, r1).abs() < 0.02).then_some(())?;
+        let flat = forward[0].hypot(forward[1]);
+        (flat > 1e-6 || forward[2].abs() > 1e-6).then_some(())?;
+        Some(Sight {
+            player,
+            camera: [m[12], m[13], m[14]],
+            heading: forward[1].atan2(forward[0]).to_degrees(),
+            pitch: forward[2].atan2(flat).to_degrees(),
+            source: 0,
+        })
+    }
+}
+
+/// The right stick across for turning from `now` to `want` degrees: the error in (-180, 180],
+/// and the stick. The right stick to the right turns clockwise (lowers the heading). Measured
+/// standing in training, half a second at each strength: below about 0.4 nothing, 0.45 1.3°,
+/// 0.55 3.5°, 0.65 4.8°, 0.8 7.7°, full 43° (the game speeds up at full). So steps, not a slope:
+/// full when far, slower near the goal so it isn't passed, never below what moves at all.
+pub fn turn_stick(now: f64, want: f64, aiming: bool) -> (f64, f64) {
+    let error = (want - now + 540.0).rem_euclid(360.0) - 180.0;
+    let size = match error.abs() {
+        e if e > 25.0 && !aiming => 1.0,
+        e if e > 8.0 => 0.8,
+        e if e > 3.0 => 0.65,
+        _ => 0.5,
+    };
+    (error, -size * error.signum())
+}
+
+/// One step of walking to a point: (left stick across, left stick forward, right stick across,
+/// distance left). The left stick moves the player relative to the view, so it points straight at
+/// the point whatever the view's heading: the player walks a straight line (slower near the point
+/// so it isn't passed). The view follows only when far off, at a steady rate: it doesn't steer, so
+/// its lag can't make the walk swing.
+pub fn steer(player: (f64, f64), heading: f64, target: (f64, f64)) -> (f64, f64, f64, f64) {
+    let (wx, wy) = (target.0 - player.0, target.1 - player.1);
+    let distance = wx.hypot(wy);
+    if distance < 1e-6 {
+        return (0.0, 0.0, 0.0, distance);
+    }
+    // Counter-clockwise from the view to the point.
+    let error = (wy.atan2(wx).to_degrees() - heading + 540.0).rem_euclid(360.0) - 180.0;
+    let speed = (distance / 2.0).clamp(0.35, 1.0);
+    // The larger of the two is the speed: split evenly, a slow speed would leave both in the
+    // stick's dead zone (stuck 0.3 m from a point off to the side).
+    let (sin, cos) = (-error.to_radians().sin(), error.to_radians().cos());
+    let scale = speed / sin.abs().max(cos.abs());
+    let (across, forward) = (sin * scale, cos * scale);
+    let turn = if error.abs() > 30.0 { -0.8 * error.signum() } else { 0.0 };
+    (across, forward, turn, distance)
+}
+
+fn sight(o: &Options) -> Result<(Process, u64), String> {
+    let process = game_memory(&o.run_dir, false)?;
+    let base = guest_base(&o.run_dir)?;
+    Ok((process, base))
+}
+
+/// Walks the player to (x, y) within --radius metres, reading the player and the view every tick.
+fn goto(o: &Options) -> Result<String, String> {
+    let target = (o.x.ok_or("goto needs --x")?, o.y.ok_or("goto needs --y")?);
+    let radius = o.radius.unwrap_or(1.0);
+    let (process, base) = sight(o)?;
+    let view = View::new(&process, base, o);
+    let clock = Instant::now();
+    let mut last_progress = (Instant::now(), f64::MAX);
+    let release = || stop_stick(&o.run_dir);
+    let mut unreadable_since: Option<Instant> = None;
+    let mut held = [0.0; 3];
+    loop {
+        if !process.running() {
+            return Err("the game exited".into());
+        }
+        // A read caught mid-frame is refused by View::read: try again shortly, and give up only
+        // when the view stays unreadable for a second.
+        let Some(s) = view.read() else {
+            if unreadable_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(3) {
+                release()?;
+                return Err("the player or the view cannot be read".into());
+            }
+            std::thread::sleep(Duration::from_millis(30));
+            continue;
+        };
+        unreadable_since = None;
+        let p = (s.player[0], s.player[1]);
+        let (across, forward, turn, distance) = steer(p, s.heading, target);
+        if distance <= radius {
+            release()?;
+            return Ok(format!("{:.1} s: at ({:.2}, {:.2}), {distance:.2} m from the point",
+                              clock.elapsed().as_secs_f64(), p.0, p.1));
+        }
+        if distance < last_progress.1 - 0.3 {
+            last_progress = (Instant::now(), distance);
+        } else if last_progress.0.elapsed() >= Duration::from_secs(4) {
+            release()?;
+            return Err(format!("stuck at ({:.2}, {:.2}), {distance:.2} m from the point", p.0, p.1));
+        }
+        if clock.elapsed() >= Duration::from_secs(o.timeout) {
+            release()?;
+            return Err(format!("not there in {} s: at ({:.2}, {:.2}), {distance:.2} m away", o.timeout, p.0, p.1));
+        }
+        // Both sticks held, as a person holds them, and moved only when the push changes by a
+        // twentieth (rounded, so a walk isn't a stream of new lines).
+        let push = [across, forward, turn].map(|v| (v * 20.0).round() / 20.0);
+        if held != push {
+            send_lines(&o.run_dir, &["release left+right", &format!("stick {:.2} {:.2} {:.2} 0 hold 30", push[0], push[1], push[2])])?;
+            held = push;
+        }
+        std::thread::sleep(Duration::from_millis(50)); // the next look at the game
+    }
+}
+
+/// Where the player is and where the view looks.
+fn look(o: &Options) -> Result<String, String> {
+    let (process, base) = sight(o)?;
+    let view = View::new(&process, base, o);
+    // Every layout that reads, one line each: they are different cameras (layout 1 aimed
+    // 2 degrees off layout 0's aim at the same enemy), so they are compared side by side.
+    let lines: Vec<String> = view.layouts.iter().enumerate()
+        .filter_map(|(i, (path, player, camera))| view.read_at(path, *player, *camera).map(|s| (i, s)))
+        .map(|(i, s)| format!("player {:.2} {:.2} {:.2}  camera {:.2} {:.2} {:.2}  heading {:.1}  pitch {:.1}  (layout {i})",
+                              s.player[0], s.player[1], s.player[2], s.camera[0], s.camera[1], s.camera[2], s.heading, s.pitch))
+        .collect();
+    if lines.is_empty() {
+        return Err("the player or the view cannot be read".into());
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Camera matrices in memory near a character from the character list: three rotation rows (laid
+/// out as at CAMERA_MATRIX_OFFSET) with a position within 4 m of one. For when GRAW1_OBJECT stops
+/// resolving: each hit's object would be the hit less CAMERA_MATRIX_OFFSET, and `pointers` on it
+/// finds paths to it.
+fn views(o: &Options) -> Result<String, String> {
+    let (process, base) = sight(o)?;
+    // Not a character at the origin (one sits there in training): every identity matrix is near it.
+    let people: Vec<_> = actors(&process, base)?.into_iter().filter(|(_, p)| p[0].hypot(p[1]) > 1.0).collect();
+    if people.is_empty() {
+        return Err("no characters in the list".into());
+    }
+    let mut lines = vec![format!("{} characters: {}", people.len(),
+        people.iter().map(|(a, p)| format!("0x{a:08X} ({:.1}, {:.1}, {:.1})", p[0], p[1], p[2])).collect::<Vec<_>>().join(", "))];
+    let mut hits = 0;
+    each_readable(&process, base, 0, SCAN_END, |at, chunk| {
+        let f: Vec<f32> = chunk.as_chunks::<4>().0.iter().map(|b| f32::from_be_bytes(*b)).collect();
+        for i in 0..f.len().saturating_sub(15) {
+            // The position first: it rules out nearly everything.
+            let (x, y, z) = (f[i + 12] as f64, f[i + 13] as f64, f[i + 14] as f64);
+            let Some((who, _)) = people.iter().find(|(_, p)| (p[0] - x).hypot(p[1] - y) < 4.0 && (p[2] - z).abs() < 4.0) else { continue };
+            let m: Vec<f64> = f[i..i + 15].iter().map(|&v| v as f64).collect();
+            let (c0, c1) = ([m[0], m[1], m[2]], [m[4], m[5], m[6]]); // the side and forward rows (View::read_at)
+            let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            if (dot(c0, c0) - 1.0).abs() < 0.02 && (dot(c1, c1) - 1.0).abs() < 0.02 && dot(c0, c1).abs() < 0.02 {
+                hits += 1;
+                if hits <= 40 {
+                    let heading = m[5].atan2(m[4]).to_degrees();
+                    lines.push(format!("0x{:08X} at ({x:.2}, {y:.2}, {z:.2}) near 0x{who:08X}, heading {heading:.1}", at + 4 * i as u64));
+                }
+            }
+        }
+    });
+    lines.push(format!("{hits} matrices"));
+    Ok(lines.join("\n"))
+}
+
+/// Turns the view to a heading (degrees, as `look` prints it). With --aim the aim is held while
+/// turning and for two seconds after, for a shot.
+fn turn(o: &Options) -> Result<String, String> {
+    let want = o.yaw.ok_or("turn needs --yaw")?;
+    let tolerance = o.tolerance.unwrap_or(1.0);
+    let (process, base) = sight(o)?;
+    let view = View::new(&process, base, o);
+    let clock = Instant::now();
+    let mut unreadable_since: Option<Instant> = None;
+    if o.aim {
+        // Aiming moves the view a little: start it before measuring.
+        send(&o.run_dir, "trigger 1 0 hold 0.8")?;
+        std::thread::sleep(Duration::from_millis(600));
+    }
+    // When the pitch error last shrank, and to what; and whether the last read was on target.
+    let mut pitch_best = (Instant::now(), f64::NAN);
+    let mut yaw_best = (Instant::now(), f64::NAN);
+    let mut settling = false;
+    // The right stick as held now.
+    let mut held = (0.0, 0.0);
+    loop {
+        if !process.running() {
+            return Err("the game exited".into());
+        }
+        // A read caught mid-frame is skipped, not acted on (View::read refuses it).
+        let Some(s) = view.read() else {
+            // Skipped while mid-frame; given up when it stays unreadable (another game, a loading
+            // screen) or the time is out.
+            if unreadable_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(3)
+                || clock.elapsed() >= Duration::from_secs(o.timeout)
+            {
+                stop_stick(&o.run_dir)?;
+                return Err("the player or the view cannot be read".into());
+            }
+            std::thread::sleep(Duration::from_millis(30));
+            continue;
+        };
+        unreadable_since = None;
+        let (error, across) = turn_stick(s.heading, want, o.aim);
+        // Across too: scoped, a 0.5 push didn't move it (stuck 1.7 degrees off).
+        if !(error.abs() >= yaw_best.1 - 0.2) {
+            yaw_best = (Instant::now(), error.abs());
+        }
+        let stalled = yaw_best.0.elapsed();
+        let floor = if !o.push_harder { 0.0 } else if stalled >= Duration::from_millis(1400) { 1.0 } else if stalled >= Duration::from_millis(700) { 0.8 } else { 0.0 };
+        let across = if across.abs() < floor { floor * across.signum() } else { across };
+        let across = if error.abs() <= tolerance { 0.0 } else { across };
+        // Pitch: the stick that way moves the reading towards the pitch asked for.
+        let (pitch_error, up) = match o.pitch {
+            Some(p) => {
+                let (e, stick) = turn_stick(s.pitch, p, true);
+                // No turning the stick round on a growing error: every time it did, something else was
+                // moving the camera (the shake of being shot, a lean starting), and it drove the view
+                // into the ground.
+                // Through a scope the smallest push doesn't move the view at all (one
+                // run stopped 1.5 degrees low on a crate): when the pitch hasn't come closer
+                // for 0.7 s, a little more.
+                if !(e.abs() >= pitch_best.1 - 0.2) {
+                    pitch_best = (Instant::now(), e.abs());
+                }
+                // Scoped, 0.8 for 0.4 s moved it only 0.4 degrees: 0.8, then full.
+                let stalled = pitch_best.0.elapsed();
+                let floor = if !o.push_harder { 0.0 } else if stalled >= Duration::from_millis(1400) { 1.0 } else if stalled >= Duration::from_millis(700) { 0.8 } else { 0.0 };
+                let stick = if stick.abs() < floor { floor * stick.signum() } else { stick };
+                (e, if e.abs() <= tolerance { 0.0 } else { -stick })
+            }
+            None => (0.0, 0.0),
+        };
+        if across == 0.0 && up == 0.0 && !settling {
+            // On target: hands off, then a look again. A view still moving from a push (it
+            // carries on for a moment) would put the shots off target (shots missed so).
+            stop_stick(&o.run_dir)?;
+            held = (0.0, 0.0);
+            if o.aim {
+                send(&o.run_dir, "trigger 1 0 hold 1")?;
+            }
+            settling = true;
+            std::thread::sleep(Duration::from_millis(300));
+            continue;
+        }
+        settling = false;
+        if across == 0.0 && up == 0.0 {
+            // The aim held first: a gap in LT drops the lean and moves the view.
+            if o.aim {
+                send(&o.run_dir, "trigger 1 0 hold 2")?;
+            }
+            stop_stick(&o.run_dir)?;
+            return Ok(format!("{:.1} s: heading {:.1}, pitch {:.1} (layout {})", clock.elapsed().as_secs_f64(), s.heading, s.pitch,
+                              s.source));
+        }
+        if clock.elapsed() >= Duration::from_secs(o.timeout) {
+            stop_stick(&o.run_dir)?;
+            return Err(format!("heading {:.1} (off {error:.1}), pitch {:.1} (off {pitch_error:.1}, layout {}) after {} s",
+                               s.heading, s.pitch, s.source, o.timeout));
+        }
+        if o.aim {
+            send(&o.run_dir, "trigger 1 0 hold 0.3")?;
+        }
+        // Held, as a person holds it: a new line only when the push changes.
+        if held != (across, up) {
+            hold_stick(&o.run_dir, true, across, up)?;
+            held = (across, up);
+        }
+        std::thread::sleep(Duration::from_millis(50)); // the next look at the view
+    }
+}
+
+/// One line of a plan: an action and, after `until`, the state that ends it and the seconds to
+/// wait for it (60 by default).
+#[derive(Debug, PartialEq)]
+pub struct Step {
+    pub action: Vec<String>,
+    pub until: Option<(String, u64)>,
+    /// Written `upto`: the time running out ends the action without failing the plan.
+    pub may_miss: bool,
+    /// Skipped when this state has already entered.
+    pub unless: Option<String>,
+}
+
+/// A plan file: one step a line, `#` starts a comment, blank lines are skipped.
+///   goto X Y [radius]          walk to a point
+///   turn HEADING [PITCH]       turn the view (degrees, as `live look` prints them)
+///   aim HEADING PITCH          the same, holding the aim
+///   press <pad script line>    as `live press`, e.g. press RB hold 0.3
+///   repeat S <pad line>        the line again every S s (0.2 to 10) until the until is met
+///   fire N [HEADING PITCH]     N single shots, aim held; with angles, aimed there before each
+///                              (later ones 0.4 or 0.8 degrees higher or lower in turn)
+///   fire N at X Y Z            N single shots at a world point, aimed from the camera before each (later
+///                              ones 0.15 or 0.3 m higher or lower)
+///   fire-at X Y N [R]          N shots at the character nearest (X, Y) within R m (6), aimed anew each shot
+///   aim-at X Y Z               aim (LT held) at a world point, from where the camera is
+///   order-at X Y [R]           aim at the character nearest (X, Y) within R m (6) and order the squad onto it (UP)
+///   heal-near X Y [R]          walk by each body lying within R m (6) of (X, Y); Y where the heal icon shows
+///   order-heal X Y [R]         look at each body lying within R m (6) of (X, Y) and press UP: a teammate heals it
+///   to-square                  walk to the HUD's yellow square for a position (needs an until)
+///   take-cover                 walk into the cover ahead; fails if the height did not drop
+///   cover-exit                 leave cover (Y)
+///   switch-to zeus             B, B+UP until the HUD shows that weapon (zeus, grenade or rifle)
+///   map-onto [DX DY]           the tactical map panned until the destination square is DX, DY px
+///                              right of and below the cursor (0 0)
+///   lean-toward X Y            in cover: face the side of (x, y) (RB), hold the stick to that edge
+///   shot NAME                  a screenshot, NAME.png in the run folder (letters, digits, -)
+///   settle S                   let an animation finish (5 s at most)
+///   wait                       nothing: only the until
+/// Any step can end with `until <state regex> [seconds]`, and before that with `unless <state
+/// regex>`: the step is skipped once that state has entered (tries at something that may already
+/// be done, such as a second rocket at a vehicle the first may have killed). `upto` in place of
+/// `until` stops the action the same way, but the time running out does not fail the plan: a
+/// first try, with `unless` steps after it for a second.
+pub fn parse_plan(text: &str) -> Result<Vec<Step>, String> {
+    let mut steps = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.is_empty() {
+            continue;
+        }
+        let words: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+        let end = words.iter().position(|w| w == "until" || w == "upto");
+        let may_miss = end.is_some_and(|i| words[i] == "upto");
+        let (action, until) = match end {
+            Some(i) => {
+                let state = words.get(i + 1).ok_or(format!("line {}: until needs a state", n + 1))?.clone();
+                let seconds = match words.get(i + 2) {
+                    Some(s) => s.parse().map_err(|_| format!("line {}: {s} is not seconds", n + 1))?,
+                    None => 60,
+                };
+                if words.len() > i + 3 {
+                    return Err(format!("line {}: nothing goes after the seconds of until", n + 1));
+                }
+                Pattern::new(&state).map_err(|e| format!("line {}: {e}", n + 1))?;
+                (words[..i].to_vec(), Some((state, seconds)))
+            }
+            None => (words, None),
+        };
+        let (action, unless) = match action.iter().position(|w| w == "unless") {
+            Some(i) if action.len() == i + 2 => {
+                Pattern::new(&action[i + 1]).map_err(|e| format!("line {}: {e}", n + 1))?;
+                (action[..i].to_vec(), Some(action[i + 1].clone()))
+            }
+            Some(_) => return Err(format!("line {}: unless takes one state, before any until", n + 1)),
+            None => (action, None),
+        };
+        let numbers = |least: usize, most: usize| {
+            let args = &action[1..];
+            (args.len() >= least && args.len() <= most && args.iter().all(|a| a.parse::<f64>().is_ok()))
+                .then_some(())
+                .ok_or(format!("line {}: {} takes {least} to {most} numbers", n + 1, action[0]))
+        };
+        match action.first().map(String::as_str) {
+            Some("goto") => numbers(2, 3)?,
+            Some("turn") => numbers(1, 2)?,
+            Some("aim") => numbers(2, 2)?,
+            Some("lean-toward") => numbers(2, 2)?,
+            Some("aim-at") => numbers(3, 3)?,
+            Some("fire-at") => numbers(3, 4).and_then(|()| (action[3].parse::<f64>().unwrap_or(0.0) >= 1.0).then_some(()).ok_or(format!("line {}: fire-at takes X Y, a count of 1 or more and a radius", n + 1)))?,
+            Some("fire") if action.len() == 6 && action[2] == "at" && action[1].parse::<f64>().is_ok_and(|c| c >= 1.0) && action[3..].iter().all(|a| a.parse::<f64>().is_ok()) => {}
+            Some("fire") => numbers(1, 3).and_then(|()| (action[1].parse::<f64>().unwrap_or(0.0) >= 1.0 && action.len() != 3).then_some(()).ok_or(format!("line {}: fire takes a count of 1 or more, then a heading and pitch, `at X Y Z` or nothing", n + 1)))?,
+            Some("press") if pad_line(&action[1..].join(" ")) => {}
+            Some("repeat") if until.is_some() && action.len() > 2 && action[1].parse::<f64>().is_ok_and(|s| (0.2..=10.0).contains(&s)) && pad_line(&action[2..].join(" ")) => {}
+            Some("cover-exit" | "take-cover") if action.len() == 1 => {}
+            Some("switch-to") if action.len() == 2 && ["zeus", "grenade", "rifle"].contains(&action[1].as_str()) => {}
+            Some("map-onto") if action.len() == 1 || (action.len() == 3 && action[1..].iter().all(|a| a.parse::<f64>().is_ok())) => {}
+            Some("shot") if action.len() == 2 && action[1].chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => {}
+            Some("order-at") => numbers(2, 3)?,
+            Some("heal-near") => numbers(2, 3)?,
+            Some("order-heal") => numbers(2, 3)?,
+            Some("to-square") if action.len() == 1 && until.is_some() => {}
+            Some("settle") => numbers(1, 1).and_then(|()| (0.0..=5.0).contains(&action[1].parse::<f64>().unwrap_or(9.0)).then_some(()).ok_or(format!("line {}: settle is 0 to 5 s (for animations)", n + 1)))?,
+            Some("wait") if action.len() == 1 && until.is_some() => {}
+            _ => return Err(format!("line {}: not a step: {line}", n + 1)),
+        }
+        steps.push(Step { action, until, may_miss, unless });
+    }
+    Ok(steps)
+}
+
+/// Walks into the cover ahead (the left stick forward for 1.5 s) and checks that the player took
+/// it: in cover the player's height drops (2.25 standing in the open, 2.11 in standing cover and
+/// 1.85 behind low cover in training).
+fn take_cover(o: &Options) -> Result<String, String> {
+    let (process, base) = sight(o)?;
+    let view = View::new(&process, base, o);
+    let read = || {
+        (0..30)
+            .find_map(|_| view.read().or_else(|| {
+                std::thread::sleep(Duration::from_millis(30));
+                None
+            }))
+            .ok_or("the player or the view cannot be read".to_string())
+    };
+    let before = read()?.player;
+    send(&o.run_dir, "stick 0 1 0 0 hold 1.5")?;
+    std::thread::sleep(Duration::from_millis(2000)); // the push and the animation into cover
+    let after = read()?.player;
+    let drop = before[2] - after[2];
+    // The HUD's cover icon as well: a height read just before the push once came back 0.00, and
+    // the player was in cover.
+    let (id, _game) = game(&o.run_dir)?;
+    let window = win::main_window(id).ok_or("the game has no window to capture")?;
+    let (width, height, rgb) = win::capture(window)?;
+    if drop < 0.08 && !cover_icon(width, height, &rgb) {
+        return Err(format!("no cover taken: at ({:.2}, {:.2}), height {:.2} (was {:.2})", after[0], after[1], after[2], before[2]));
+    }
+    Ok(format!("in cover at ({:.2}, {:.2}), height {:.2}", after[0], after[1], after[2]))
+}
+
+/// In cover, gets to the edge on the side of (x, y), facing it, so that holding LT (a later step)
+/// leans out there and aims. Facing in cover is set by RB (switch side), not by moving: RB moves
+/// the player about 0.6 m along the cover towards the side it then faces, so RB is pressed and the
+/// shift read, and if it went away from (x, y), RB again. Then the movement stick is held towards
+/// that side until the player stops moving along the cover (1.5 s: the slide pauses by itself on
+/// the way), and let go. Held at the edge, the player leans over sideways (the tutorial's peek).
+fn lean_toward(o: &Options, target: (f64, f64)) -> Result<String, String> {
+    let (process, base) = sight(o)?;
+    let view = View::new(&process, base, o);
+    let read = || -> Result<Sight, String> {
+        for _ in 0..100 { // 3 s, as in aim_within
+            if let Some(s) = view.read() {
+                return Ok(s);
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        Err("the player or the view cannot be read".into())
+    };
+    let dot = |a: (f64, f64), b: (f64, f64)| a.0 * b.0 + a.1 * b.1;
+    // Still first: taking cover and switching side are animations; a move read during one would
+    // measure it.
+    let still = || -> Result<(), String> {
+        let settled = Instant::now();
+        loop {
+            let a = read()?.player;
+            std::thread::sleep(Duration::from_millis(300));
+            let b = read()?.player;
+            if (b[0] - a[0]).hypot(b[1] - a[1]) < 0.02 {
+                return Ok(());
+            }
+            if settled.elapsed() >= Duration::from_secs(5) {
+                return Err("the player kept moving for 5 s".into());
+            }
+        }
+    };
+    let swap = || -> Result<(f64, f64), String> {
+        still()?;
+        let before = read()?.player;
+        send(&o.run_dir, "RB hold 0.2")?;
+        std::thread::sleep(Duration::from_millis(500));
+        still()?;
+        let after = read()?.player;
+        Ok((after[0] - before[0], after[1] - before[1]))
+    };
+    let shift = swap()?;
+    let size = shift.0.hypot(shift.1);
+    // Out of cover RB does no side switch and the player stays put: stop rather than go on in the
+    // open (in cover the shift was about 0.6 m every time, never over 0.7).
+    if !(0.2..=1.2).contains(&size) {
+        return Err(format!("not a side switch in cover: RB moved the player {size:.2} m"));
+    }
+    // The cover's direction, the way the player now faces.
+    let mut facing = (shift.0 / size, shift.1 / size);
+    let mut swaps = 1;
+    let p = read()?.player;
+    if dot((target.0 - p[0], target.1 - p[1]), facing) < 0.0 {
+        swap()?;
+        swaps += 1;
+        facing = (-facing.0, -facing.1);
+    }
+    let s = read()?;
+    let start = s.player;
+    // The stick across that moves the player that way: the screen's right in the world is a
+    // heading 90 degrees lower (headings turn counter-clockwise).
+    let right = ((s.heading - 90.0).to_radians().cos(), (s.heading - 90.0).to_radians().sin());
+    let stick = if dot(facing, right) >= 0.0 { 1.0 } else { -1.0 };
+    hold_stick(&o.run_dir, false, stick, 0.0)?;
+    let mut furthest = 0.0_f64;
+    let mut since = Instant::now(); // when it last got further
+    let clock = Instant::now();
+    let result = loop {
+        std::thread::sleep(Duration::from_millis(100));
+        let Ok(now) = read() else { break Err("the player or the view cannot be read".to_string()) };
+        let along = dot((now.player[0] - start[0], now.player[1] - start[1]), facing);
+        if along > furthest + 0.03 {
+            (furthest, since) = (along, Instant::now());
+        } else if since.elapsed() >= Duration::from_millis(1500) {
+            break Ok(format!("RB {swaps}x (shift {size:.2} m), at the edge ({:.2}, {:.2}), {furthest:.2} m along",
+                             now.player[0], now.player[1]));
+        }
+        if clock.elapsed() >= Duration::from_secs(10) {
+            break Err(format!("still moving after 10 s (at {:.2}, {:.2})", now.player[0], now.player[1]));
+        }
+    };
+    stop_stick(&o.run_dir)?;
+    result
+}
+
+/// Records a person's play for a plan: the player's position and view every 0.25 s while they
+/// change (a line at most every 0.25 s, at least every 2 s), and each script state as the game
+/// enters it, with the time. To --out in the run folder (record.txt by default) and the console,
+/// until the game exits or --timeout seconds (120 by default) pass.
+fn record(o: &Options) -> Result<String, String> {
+    let (process, base) = sight(o)?;
+    let view = View::new(&process, base, o);
+    let scripts = script_range(o)?;
+    let path = in_run(&o.run_dir, o.out.as_deref().unwrap_or("record.txt"));
+    let mut file = fs::File::create(&path).map_err(|e| format!("{path}: {e}"))?;
+    let mut log = |line: String| {
+        println!("{line}");
+        let _ = writeln!(file, "{line}");
+    };
+    let mut entered: std::collections::HashSet<(u32, String)> = script_states(&process, base, scripts)
+        .0
+        .into_iter()
+        .filter(|s| s.entered)
+        .map(|s| (s.address, s.name))
+        .collect();
+    log(format!("# {} states entered before the recording", entered.len()));
+    let clock = Instant::now();
+    let (mut last, mut last_at, mut last_scan) = (None::<([f64; 3], Option<(f64, f64)>)>, Duration::ZERO, Duration::ZERO);
+    let mut last_others: Vec<[f64; 3]> = Vec::new();
+    while process.running() && clock.elapsed() < Duration::from_secs(o.timeout) {
+        let now = clock.elapsed();
+        // The player is the character list's first entry (in every run so far); the view's
+        // object path doesn't resolve in every run, so its heading and pitch are added when it does.
+        let characters = actors(&process, base).unwrap_or_default();
+        if let Some(&(_, player)) = characters.first() {
+            let look = view.read().map(|s| (s.heading, s.pitch));
+            let changed = last.is_none_or(|(p, l)| {
+                (player[0] - p[0]).hypot(player[1] - p[1]) > 0.3
+                    || (player[2] - p[2]).abs() > 0.1
+                    || match (look, l) {
+                        (Some(a), Some(b)) => ((a.0 - b.0 + 540.0).rem_euclid(360.0) - 180.0).abs() > 5.0 || (a.1 - b.1).abs() > 3.0,
+                        (a, b) => a.is_some() != b.is_some(),
+                    }
+            });
+            if changed || now - last_at >= Duration::from_secs(2) {
+                let view_text = look.map(|(h, p)| format!("  heading {h:.1} pitch {p:.1}")).unwrap_or_default();
+                log(format!("{:7.2} at {:.2} {:.2} {:.2}{view_text}", now.as_secs_f64(), player[0], player[1], player[2]));
+                (last, last_at) = (Some((player, look)), now);
+            }
+        }
+        if now - last_scan >= Duration::from_secs(1) {
+            last_scan = now;
+            let others: Vec<[f64; 3]> = characters.iter().skip(1).map(|&(_, p)| p).collect();
+            let moved = others.len() != last_others.len()
+                || others.iter().zip(&last_others).any(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 0.5 || (a[2] - b[2]).abs() > 0.3);
+            if moved {
+                let list: Vec<String> = others.iter().map(|p| format!("({:.1} {:.1} {:.1})", p[0], p[1], p[2])).collect();
+                log(format!("{:7.2} others {}", now.as_secs_f64(), list.join(" ")));
+                last_others = others;
+            }
+            for s in script_states(&process, base, scripts).0.into_iter().filter(|s| s.entered) {
+                if entered.insert((s.address, s.name.clone())) {
+                    log(format!("{:7.2} state {}", clock.elapsed().as_secs_f64(), s.name));
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Ok(format!("recorded {:.0} s to {path}", clock.elapsed().as_secs_f64()))
+}
+
+/// Runs one step's action (not its until).
+/// `reached` is set when the step's until has its answer (met, or its time out): the shooting and
+/// repeating steps stop then, and the until decides how the step went.
+fn run_action(o: &Options, action: &[String], reached: &AtomicBool) -> Result<String, String> {
+    let f = |i: usize| action.get(i).and_then(|a| a.parse::<f64>().ok());
+    let mut step = o.clone();
+    match action[0].as_str() {
+        "goto" => {
+            (step.x, step.y, step.radius) = (f(1), f(2), Some(f(3).unwrap_or(1.0)));
+            step.timeout = 60;
+            goto(&step)
+        }
+        "turn" | "aim" => {
+            (step.yaw, step.pitch, step.aim) = (f(1), f(2), action[0] == "aim");
+            step.tolerance = Some(if step.aim { 0.3 } else { 1.0 });
+            step.timeout = 20;
+            turn(&step)
+        }
+        "press" => send(&o.run_dir, &action[1..].join(" ")),
+        "fire" => {
+            let shots = f(1).unwrap_or(1.0) as usize;
+            // Aim first: RT at the same moment as LT fires from the hip.
+            send(&o.run_dir, "trigger 1 0 hold 0.7")?;
+            std::thread::sleep(Duration::from_millis(500));
+            for shot in 0..shots {
+                if reached.load(Ordering::SeqCst) {
+                    break;
+                }
+                // At a world point, aimed anew from where the camera is before each shot: the lean
+                // doesn't put the camera at the same height every time, so a fixed angle that hit
+                // one run passed over the target in the next.
+                if action.get(2).map(String::as_str) == Some("at") {
+                    let nudge = [0.0, 0.15, -0.15, 0.3][shot % 4];
+                    let (process, base) = sight(o)?;
+                    let view = View::new(&process, base, o);
+                    let point = [f(3).unwrap_or(0.0), f(4).unwrap_or(0.0), f(5).unwrap_or(0.0) + nudge];
+                    let mut aimed = o.clone();
+                    aimed.aim = true;
+                    if let Err(e) = aim_within(&aimed, &view, point, 0.3, 20, false) {
+                        eprintln!("    shot {}: the aim fell short ({e}); fired anyway", shot + 1);
+                    }
+                    if reached.load(Ordering::SeqCst) {
+                        break;
+                    }
+                }
+                // With angles, aimed anew before each shot: through a scope the recoil throws the
+                // view off the target, so only the first of a burst lands.
+                else if let (Some(yaw), Some(pitch)) = (f(2), f(3)) {
+                    // Later rounds a little higher or lower: at 49 m the crate is under a degree, and the
+                    // camera sits a little differently each lean (-1.7 read, just under it).
+                    let nudge = [0.0, 0.4, -0.4, 0.8][shot % 4];
+                    (step.yaw, step.pitch, step.aim) = (Some(yaw), Some(pitch + nudge), true);
+                    step.tolerance = Some(0.3);
+                    step.timeout = 20;
+                    if let Err(e) = turn(&step) {
+                        eprintln!("    shot {}: the aim fell short ({e}); fired anyway", shot + 1);
+                    }
+                    if reached.load(Ordering::SeqCst) {
+                        break;
+                    }
+                }
+                send(&o.run_dir, "trigger 1 0 hold 0.7")?;
+                send(&o.run_dir, "trigger 1 1 hold 0.15")?;
+                std::thread::sleep(Duration::from_millis(600)); // the next shot
+            }
+            Ok(format!("{shots} shots"))
+        }
+        "cover-exit" => send(&o.run_dir, "Y hold 0.2"),
+        "take-cover" => take_cover(o),
+        "switch-to" => switch_to(o, &action[1]),
+        "map-onto" => {
+            let at = |i: usize| action.get(i).and_then(|a| a.parse::<f64>().ok()).unwrap_or(0.0);
+            map_onto(o, (at(1), at(2)))
+        }
+        "shot" => {
+            let mut s = o.clone();
+            s.name = Some(format!("{}.png", action[1]));
+            shot(&s)
+        }
+        "order-at" => order_at(o, (f(1).unwrap_or(0.0), f(2).unwrap_or(0.0)), f(3).unwrap_or(6.0)),
+        "heal-near" => heal_near(o, (f(1).unwrap_or(0.0), f(2).unwrap_or(0.0)), f(3).unwrap_or(6.0), reached),
+        "order-heal" => order_heal(o, (f(1).unwrap_or(0.0), f(2).unwrap_or(0.0)), f(3).unwrap_or(6.0), reached),
+        "to-square" => to_square(o, reached),
+        "aim-at" => {
+            let (process, base) = sight(o)?;
+            aim_at(o, &View::new(&process, base, o), [f(1).unwrap_or(0.0), f(2).unwrap_or(0.0), f(3).unwrap_or(0.0)])
+        }
+        "repeat" => {
+            // Again every S seconds until the until is met (or its time is out, which fails the step).
+            let every = Duration::from_secs_f64(f(1).unwrap_or(1.0));
+            let line = action[2..].join(" ");
+            let mut sent = 0;
+            while !reached.load(Ordering::SeqCst) {
+                send(&o.run_dir, &line)?;
+                sent += 1;
+                std::thread::sleep(every);
+            }
+            Ok(format!("sent {sent}x: {line}"))
+        }
+        "lean-toward" => lean_toward(o, (f(1).unwrap_or(0.0), f(2).unwrap_or(0.0))),
+        "fire-at" => fire_at(o, (f(1).unwrap_or(0.0), f(2).unwrap_or(0.0)), f(3).unwrap_or(1.0) as usize, f(4).unwrap_or(6.0), reached),
+        "settle" => {
+            // A moment for an animation (a side switch in cover), not a stand-in for a state.
+            std::thread::sleep(Duration::from_secs_f64(f(1).unwrap_or(0.0)));
+            Ok(String::new())
+        }
+        _ => Ok(String::new()), // wait: only the until
+    }
+}
+
+/// Runs a plan file from step --from (1 by default). Each step's until is waited for while its
+/// action runs. A state entered before the wait began (exit 3 of wait) counts as reached for a
+/// wait step and fails a step with an action, since it says nothing about that action. The
+/// plan stops at the first step that fails, with a capture.
+fn plan(o: &Options) -> Result<String, String> {
+    let path = o.file.as_deref().ok_or("plan needs --file")?;
+    let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let steps = parse_plan(&text)?;
+    let from = o.from.unwrap_or(1).max(1);
+    if from > steps.len() {
+        return Err(format!("--from {from}: the plan has {} steps", steps.len()));
+    }
+    game(&o.run_dir)?;
+    let clock = Instant::now();
+    for (i, step) in steps.iter().enumerate().skip(from - 1) {
+        let n = i + 1;
+        if let Some(state) = &step.unless {
+            if state_entered(o, state)? {
+                println!("{:6.1} s  step {n}: {}  skipped: {state} has entered", clock.elapsed().as_secs_f64(), step.action.join(" "));
+                continue;
+            }
+        }
+        let reached = Arc::new(AtomicBool::new(false));
+        let waiter = step.until.as_ref().map(|(state, seconds)| {
+            let flag = reached.clone();
+            let mut w = o.clone();
+            w.timeout = *seconds;
+            let state = state.clone();
+            std::thread::spawn(move || {
+                let r = wait_state(&w, &state);
+                flag.store(true, Ordering::SeqCst); // met or timed out: either way the action stops
+                r
+            })
+        });
+        if waiter.is_some() {
+            std::thread::sleep(Duration::from_millis(500)); // the first scan of the wait, before the action
+        }
+        let done = run_action(o, &step.action, &reached).and_then(|a| match waiter {
+            Some(w) => match w.join().map_err(|_| "the wait failed".to_string())? {
+                // A state entered before the step proves nothing about its action; a wait step
+                // has none, so there it means the game is already that far.
+                Ok(s) if s.contains(ALREADY) && step.action[0] != "wait" => {
+                    Err(format!("{} was entered before this step: its action is unchecked", s.trim()))
+                }
+                // Only a state seen and not entered: one never seen may be a misspelt name.
+                Err(e) if step.may_miss && e.starts_with("not entered") => Ok(format!("{a} | {e}, going on")),
+                said => said.map(|s| format!("{a} | {s}")).map_err(|e| format!("{e} ({a})")),
+            },
+            None => Ok(a),
+        });
+        match done {
+            Ok(said) => println!("{:6.1} s  step {n}: {}  {}", clock.elapsed().as_secs_f64(), step.action.join(" "), said.trim()),
+            Err(e) => {
+                let mut s = o.clone();
+                s.name = Some(format!("plan-step-{n}.png"));
+                let capture = shot(&s).unwrap_or_default();
+                return Err(format!("step {n} ({}) failed: {e}\n{capture}", step.action.join(" ")));
+            }
+        }
+    }
+    Ok(format!("plan done in {:.1} s", clock.elapsed().as_secs_f64()))
+}
+
+/// A whole run: start, the first frame stats (2 min at most), 20 s for the start screens, A twice
+/// (3 s apart) into the save's level, the plan; then the game is stopped, whatever happened.
+fn playtest(o: &Options) -> Result<String, String> {
+    eprintln!("{}", start(o)?);
+    let run = || -> Result<String, String> {
+        let mut drawing = o.clone();
+        (drawing.min_draws, drawing.pattern, drawing.state, drawing.timeout) = (Some(0.0), None, None, 120);
+        eprintln!("drawing: {}", wait(&drawing)?);
+        std::thread::sleep(Duration::from_secs(20));
+        send(&o.run_dir, "A hold 0.2")?;
+        std::thread::sleep(Duration::from_secs(3));
+        send(&o.run_dir, "A hold 0.2")?;
+        plan(o)
+    };
+    let result = run();
+    match (result, stop(o)) {
+        (Ok(done), Ok(_)) => Ok(format!("{done}; the game stopped")),
+        (Ok(done), Err(e)) => Err(format!("{done}; but the game could not be stopped: {e}")),
+        (Err(e), Ok(_)) => Err(format!("{e}; the game stopped")),
+        (Err(e), Err(s)) => Err(format!("{e}; and the game could not be stopped: {s}")),
+    }
+}
+
 fn stop(o: &Options) -> Result<String, String> {
     let (_, game) = game(&o.run_dir)?;
     if !game.kill() {
@@ -1162,6 +2976,133 @@ mod tests {
         list.iter().map(|s| s.to_string()).collect()
     }
 
+    #[test]
+    fn tells_the_weapon_from_the_hud() {
+        // A dark 1280x720 frame with the icon's cyan at the given 1280x720 points.
+        let frame = |points: &[(u32, u32)]| {
+            let mut rgb = vec![20u8; 1280 * 720 * 3];
+            for &(x, y) in points {
+                for py in y - 2..=y + 2 {
+                    for px in x - 2..=x + 2 {
+                        let i = (py as usize * 1280 + px as usize) * 3;
+                        rgb[i..i + 3].copy_from_slice(&[90, 220, 240]);
+                    }
+                }
+            }
+            rgb
+        };
+        assert_eq!(weapon_in_hand(1280, 720, &frame(&[(1137, 620), (1151, 605), (1167, 590)])), "zeus");
+        assert_eq!(weapon_in_hand(1280, 720, &frame(&[(1137, 620), (1160, 620), (1151, 600)])), "grenade");
+        assert_eq!(weapon_in_hand(1280, 720, &frame(&[(1151, 612)])), "rifle");
+        assert_eq!(weapon_in_hand(1280, 720, &frame(&[])), "unknown");
+        assert!(parse_plan("switch-to zeus").is_ok() && parse_plan("switch-to pistol").is_err() && parse_plan("switch-to").is_err());
+        assert!(parse_plan("map-onto").is_ok() && parse_plan("map-onto 15 2").is_ok() && parse_plan("map-onto 3").is_err());
+        // A map picture drawn plainly: the label above and the distance below, the square, the X.
+        let mut frame = vec![0u8; 1280 * 720 * 3];
+        let fill = |f: &mut Vec<u8>, x0: usize, x1: usize, y0: usize, y1: usize, c: [u8; 3]| {
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    f[(y * 1280 + x) * 3..(y * 1280 + x) * 3 + 3].copy_from_slice(&c);
+                }
+            }
+        };
+        fill(&mut frame, 840, 1030, 289, 300, [240, 200, 40]);
+        fill(&mut frame, 940, 995, 455, 463, [240, 200, 40]);
+        fill(&mut frame, 903, 924, 355, 376, [240, 200, 40]);
+        fill(&mut frame, 888, 904, 355, 371, [250, 250, 250]);
+        assert_eq!(map_marks(1280, 720, &frame), Some(((913.5, 365.5), (896.0, 363.0))));
+        // The action box: heal (a ring of 3 px and a cross of 2 px, a short label), picking up a
+        // weapon (a solid arrow), leaving cover (the heal shape, but a long label).
+        let cyan = [60, 230, 240];
+        let mut heal = vec![0u8; 1280 * 720 * 3];
+        for y in 568..632usize {
+            for x in 158..228usize {
+                let r = ((x as f64 - 191.0).powi(2) + (y as f64 - 600.0).powi(2)).sqrt();
+                if (25.0..28.0).contains(&r) {
+                    fill(&mut heal, x, x, y, y, cyan);
+                }
+            }
+        }
+        fill(&mut heal, 190, 191, 578, 622, cyan);
+        fill(&mut heal, 169, 213, 599, 600, cyan);
+        fill(&mut heal, 104, 150, 645, 662, cyan);
+        assert!(heal_icon(1280, 720, &heal));
+        let mut pick = vec![0u8; 1280 * 720 * 3];
+        fill(&mut pick, 170, 212, 580, 625, cyan);
+        assert!(!heal_icon(1280, 720, &pick));
+        let mut cover = heal.clone();
+        fill(&mut cover, 165, 232, 645, 662, cyan);
+        assert!(!heal_icon(1280, 720, &cover));
+        assert!(cover_icon(1280, 720, &cover) && !cover_icon(1280, 720, &heal) && !cover_icon(1280, 720, &pick));
+        assert!(!heal_icon(1280, 720, &vec![0u8; 1280 * 720 * 3]));
+        // A picture drawn plainly: the square's 1 px outline from (501, 420) to (529, 448), a block's
+        // yellow top, the crosshair's ring.
+        let yellow = [240, 200, 40];
+        let mut view = vec![0u8; 1280 * 720 * 3];
+        fill(&mut view, 501, 529, 420, 420, yellow);
+        fill(&mut view, 501, 529, 448, 448, yellow);
+        fill(&mut view, 501, 501, 420, 448, yellow);
+        fill(&mut view, 529, 529, 420, 448, yellow);
+        fill(&mut view, 995, 1180, 380, 400, yellow);
+        for a in 0..360 {
+            let (x, y) = (640.0 + 45.0 * (a as f64).to_radians().cos(), 360.0 + 45.0 * (a as f64).to_radians().sin());
+            fill(&mut view, x as usize, x as usize + 2, y as usize, y as usize + 2, yellow);
+        }
+        assert_eq!(square_marks(1280, 720, &view), Some((515.0, 434.0)));
+        let mut blocks = vec![0u8; 1280 * 720 * 3];
+        fill(&mut blocks, 350, 500, 300, 345, yellow);
+        assert_eq!(square_marks(1280, 720, &blocks), None);
+        // Under a vehicle's outline: bottom and left whole, the top a pixel up and cut by a
+        // label, the right mostly gone, green across it.
+        let mut covered = vec![0u8; 1280 * 720 * 3];
+        fill(&mut covered, 668, 701, 470, 470, yellow);
+        fill(&mut covered, 668, 668, 440, 470, yellow);
+        fill(&mut covered, 668, 672, 436, 436, yellow);
+        fill(&mut covered, 677, 678, 436, 436, yellow);
+        fill(&mut covered, 682, 699, 436, 436, yellow);
+        fill(&mut covered, 701, 701, 448, 450, yellow);
+        fill(&mut covered, 701, 701, 457, 469, yellow);
+        fill(&mut covered, 660, 710, 446, 447, [60, 220, 60]);
+        let at = square_marks(1280, 720, &covered).expect("the covered square");
+        assert!((at.0 - 684.5).abs() < 1.0 && (at.1 - 453.5).abs() < 1.5, "{at:?}");
+        assert!(parse_plan("to-square until APC_enters_crosscom 60").is_ok() && parse_plan("to-square").is_err());
+        // Ordered: only the square, larger.
+        let mut ordered = vec![0u8; 1280 * 720 * 3];
+        for (x0, x1, y0, y1) in [(896, 932, 348, 349), (896, 932, 383, 384), (896, 897, 348, 384), (931, 932, 348, 384)] {
+            fill(&mut ordered, x0, x1, y0, y1, [240, 200, 40]); // an outline, as on screen (190 pixels in m1)
+        }
+        assert_eq!(map_marks(1280, 720, &ordered), Some(((914.0, 366.0), (896.0, 363.0))));
+        assert!(parse_plan("heal-near 46.8 92.6 8").is_ok() && parse_plan("heal-near 1").is_err());
+        // The teammate's positions, a dead enemy in the list with his own, and the player's.
+        let mut found = vec![[49.21, 89.88, 0.50], [49.11, 89.27, 0.50], [49.38, 89.01, 0.62], [49.03, 88.68, 0.68], [49.08, 89.15, 0.84], [49.56, 89.6, 2.2]];
+        found.extend([[46.8, 92.6, 0.6], [46.5, 92.3, 0.5], [46.9, 92.9, 0.7], [46.7, 92.4, 0.55]]);
+        let lying = lying_clusters(&found, &[[46.8, 92.6, 0.6], [61.0, 87.9, 2.49]], [61.0, 87.9, 2.49], 0.49);
+        let down = lying[0].0;
+        assert!(lying.len() == 1 && lying[0].1 == 5, "{lying:?}");
+        assert!((down[0] - 49.16).abs() < 0.1 && (down[1] - 89.2).abs() < 0.1, "{down:?}");
+        assert!(lying_clusters(&found[6..], &[[46.8, 92.6, 0.6]], [61.0, 87.9, 2.49], 0.49).is_empty());
+        // Two bodies apart, both found, the denser first.
+        let two = lying_clusters(&[found[..5].to_vec(), found[6..].to_vec()].concat(), &[], [61.0, 87.9, 2.49], 0.49);
+        assert!(two.len() == 2 && two[0].1 == 5 && two[1].1 == 4, "{two:?}");
+        // A standing teammate (feet and head within half a metre) and the player's own feet: neither.
+        let standing = [[66.7, 22.0, 0.5], [66.75, 22.05, 0.5], [66.7, 22.1, 0.52], [66.7, 22.05, 2.06], [61.0, 88.0, 0.5], [61.1, 87.9, 0.5], [60.9, 87.9, 0.5]];
+        assert!(lying_clusters(&standing, &[], [61.0, 87.9, 2.49], 0.49).is_empty());
+        // Lying where the ground is 0.25 (by the squad): found with the feet there, not with
+        // the feet taken from the player 0.25 higher (that found nobody).
+        let low = [[23.0, 103.5, 0.25], [23.1, 103.6, 0.3], [22.9, 103.4, 0.28], [23.0, 103.7, 0.26]];
+        assert_eq!(lying_clusters(&low, &[], [61.0, 87.9, 2.49], 0.25).len(), 1);
+        assert!(lying_clusters(&low, &[], [61.0, 87.9, 2.49], 0.49).is_empty());
+        let quad = |v: [f32; 4]| v.iter().flat_map(|f| f.to_be_bytes()).collect::<Vec<u8>>();
+        assert!(position_near(&quad([66.3, 22.8, 1.8, 1.0]), [69.2, 23.5, 1.8], 6.0).is_some_and(|p| (p[0] - 66.3).abs() < 1e-4 && (p[1] - 22.8).abs() < 1e-4));
+        assert!(position_near(&quad([66.3, 22.8, 1.8, 0.0]), [69.2, 23.5, 1.8], 6.0).is_none() && position_near(&quad([66.3, 22.8, 119.0, 1.0]), [69.2, 23.5, 1.8], 6.0).is_none());
+        assert!(parse_plan("shot order-1").is_ok() && parse_plan("shot ../x").is_err() && parse_plan("shot").is_err());
+        assert!(parse_plan("order-at 1 2").is_ok() && parse_plan("order-at 1 2 30").is_ok() && parse_plan("order-at 1").is_err());
+        let all = || vec![(1, [5.0, 0.0, 1.8]), (2, [2.0, 0.0, 0.45]), (3, [3.0, 0.0, 1.8]), (4, [40.0, 0.0, 1.8])];
+        let near = nearest_standing(all(), (0.0, 0.0), 10.0, None);
+        assert_eq!(near.map(|(id, _)| id), Some(3)); // the dead (2) and the far (4) left out
+        assert_eq!(nearest_standing(all(), (0.0, 0.0), 10.0, Some([2.8, -0.5, 1.8])).map(|(id, _)| id), Some(1)); // and the player
+        assert_eq!(nearest_standing(vec![(5, [1.0, 0.0, 119.0]), (1, [5.0, 0.0, 1.8])], (0.0, 0.0), 10.0, None).map(|(id, _)| id), Some(1)); // and those up high
+    }
     #[test]
     fn parses_actions() {
         let o = parse(&args(&["start", "--run-dir", "r", "--exe", "e", "--game-root", "g", "--entry", "x",
@@ -1231,6 +3172,69 @@ mod tests {
         w.note_unread(&[9]);
         assert_eq!(w.scan(&[]), None);
         assert_eq!(w.scan(&[at(9, "[S][D]", true)]), Some(("[S][D]".into(), true)));
+    }
+
+    #[test]
+    fn steers_towards_a_point() {
+        // Looking along +x (heading 0) at a point ahead: straight forward, don't turn.
+        let (across, forward, turn, distance) = steer((0.0, 0.0), 0.0, (10.0, 0.0));
+        assert!(across.abs() < 1e-9 && (forward - 1.0).abs() < 1e-9 && turn == 0.0 && (distance - 10.0).abs() < 1e-9);
+        // A point at heading 90 (counter-clockwise): walk left at once, the view follows (stick left).
+        let (across, forward, turn, _) = steer((0.0, 0.0), 0.0, (0.0, 10.0));
+        assert!((across + 1.0).abs() < 1e-9 && forward.abs() < 1e-9 && turn == -0.8);
+        // A little clockwise: walk forward and a little right, no turn.
+        let (across, forward, turn, _) = steer((0.0, 0.0), 0.0, (10.0, -1.0));
+        assert!(across > 0.0 && forward > 0.9 && turn == 0.0);
+        // Close: walk slower.
+        let (_, forward, _, _) = steer((0.0, 0.0), 0.0, (0.4, 0.0));
+        assert!((forward - 0.35).abs() < 1e-9);
+    }
+
+    #[test]
+    fn turns_the_short_way() {
+        // From 170 to -170 is 20 degrees counter-clockwise: stick left (negative).
+        let (error, stick) = turn_stick(170.0, -170.0, false);
+        assert!((error - 20.0).abs() < 1e-9 && stick < 0.0);
+        // Far off: full stick (0.8 when aiming); nearer, smaller steps, never below 0.5.
+        assert_eq!(turn_stick(0.0, -90.0, false).1, 1.0);
+        assert_eq!(turn_stick(0.0, -90.0, true).1, 0.8);
+        assert_eq!(turn_stick(0.0, 5.0, false).1, -0.65);
+        assert_eq!(turn_stick(0.0, 2.0, false).1, -0.5);
+    }
+
+    #[test]
+    fn reads_plans() {
+        let plan = parse_plan("# a plan\ngoto -68.6 10.25 0.3   until Cover_Sequence_1 40\n\npress RB hold 0.3 until Peek\naim -5.4 -4\nwait until Done 5 # a note\n").unwrap();
+        assert_eq!(plan.len(), 4);
+        assert_eq!(plan[0].action, ["goto", "-68.6", "10.25", "0.3"]);
+        assert_eq!(plan[0].until, Some(("Cover_Sequence_1".into(), 40)));
+        assert_eq!(plan[1].until, Some(("Peek".into(), 60)));
+        assert_eq!(plan[2].until, None);
+        assert_eq!(plan[3].action, ["wait"]);
+        let p = parse_plan("press trigger 1 1 hold 0.4 unless Obj3_completed until Obj3_completed 8\nturn 137 10 unless Done").unwrap();
+        assert_eq!((p[0].unless.as_deref(), p[0].until.clone()), (Some("Obj3_completed"), Some(("Obj3_completed".into(), 8))));
+        assert_eq!((p[1].action.len(), p[1].unless.as_deref(), p[1].until.clone()), (3, Some("Done"), None));
+        assert!(parse_plan("turn 1 unless").is_err() && parse_plan("turn 1 unless A B").is_err());
+        let p = parse_plan("fire-at 1 2 3 upto Killed 40\nwait until Killed 5").unwrap();
+        assert_eq!((p[0].may_miss, p[0].until.clone(), p[1].may_miss), (true, Some(("Killed".into(), 40)), false));
+        assert!(parse_plan("goto 1").is_err());
+        assert!(parse_plan("aim 1 x").is_err());
+        assert!(parse_plan("wait").is_err());
+        assert!(parse_plan("jump").is_err());
+        assert!(parse_plan("settle 2").is_ok() && parse_plan("settle 9").is_err() && parse_plan("settle -1").is_err());
+        assert!(parse_plan("fire 0").is_err() && parse_plan("fire -2").is_err() && parse_plan("fire 2").is_ok());
+        assert!(parse_plan("fire 4 -1 -1.7").is_ok() && parse_plan("fire 4 -1").is_err() && parse_plan("fire 4 -1 -1.7 2").is_err());
+        assert!(parse_plan("fire-at 1 2 3").is_ok() && parse_plan("fire-at 1 2 3 25").is_ok() && parse_plan("fire-at 1 2 3 25 1").is_err());
+        assert!(parse_plan("press RB hold 0.3").is_ok() && parse_plan("press A+B").is_ok());
+        assert!(parse_plan("press RV hold 0.3").is_err() && parse_plan("press stick 0 1 hold 1").is_err());
+        assert!(parse_plan("fire 8 at -13.6 9.1 0.6").is_ok() && parse_plan("fire 8 at -13.6 9.1").is_err() && parse_plan("fire 0 at 1 2 3").is_err());
+        // The driver's release line: named parts only, joined by +.
+        assert!(pad_line("release left+right") && pad_line("release all") && parse_plan("press release triggers").is_ok());
+        assert!(!pad_line("release") && !pad_line("release legs") && !pad_line("release left right"));
+        assert!(parse_plan("press stick 0 1 0 0 hold 1.5").is_ok() && parse_plan("press trigger 1 0 hold x").is_err());
+        assert!(parse_plan("wait until Obj2_( 5").is_err());
+        assert!(parse_plan("press A until").is_err());
+        assert!(parse_plan("press A until S 5 extra").is_err());
     }
 
     #[test]
