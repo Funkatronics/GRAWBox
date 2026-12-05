@@ -2,9 +2,9 @@
 
 Automated runs that play the game through `cargo xtask live`: the tooling reads the game's memory (script states, the player's position, the view) and sends pad input through the autopilot driver (`tools/autopilot`). Plans in `tools/plans/` are step lists replayed by `cargo xtask live plan`. Anyone, person or agent, should be able to run and extend them from this page.
 
-## How the game is played (GRAW 1, pad)
+## Gameplay Notes
 
-- **Aim out of cover:** at the edge of cover, facing out, hold LT to lean out and aim; RT shoots. The movement stick is not touched.
+- **Aim out of cover:** at the edge of cover, facing out, hold LT to lean out and aim; RT shoots. The movement stick is not touched. Or whatever equivalent bindings are set for M&K.
 - **Getting shot** shakes the screen and the weapon, blurs it and adds a red vignette. In training the instructor can also appear on the video com to say the hit would have been fatal, covering part of the screen. All of this gets in the way of captures and possibly of view readings.
 
 ## Running the training plan
