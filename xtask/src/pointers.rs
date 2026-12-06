@@ -6,8 +6,10 @@
 
 use std::collections::HashMap;
 
-/// The guest range of the program's image (code and data), where a path may start.
-pub const IMAGE: (u32, u32) = (0x8200_0000, 0x8300_0000);
+/// The guest range of the program's image (code and data), where a path may start: the SDK's XEX
+/// pages, 0x80000000 to 0x8FFFFFFF (memory.cpp's map), whatever the image's size (GRAW 2's may
+/// pass 16 MB). Its 0x90000000 mirror is left out of the scan (live.rs, pointers).
+pub const IMAGE: (u32, u32) = (0x8000_0000, 0x9000_0000);
 
 /// Evaluates a path, reading guest words with `read`.
 pub fn resolve(text: &str, read: &dyn Fn(u32) -> Option<u32>) -> Result<u32, String> {
@@ -26,7 +28,8 @@ fn expression(chars: &[char], at: &mut usize, read: &dyn Fn(u32) -> Option<u32>)
         let minus = chars[*at] == '-';
         *at += 1;
         let n = term(chars, at, read)?;
-        value = if minus { value.wrapping_sub(n) } else { value.wrapping_add(n) };
+        // Out of the 32-bit guest space is an error, not a wrapped (and unasked for) address.
+        value = if minus { value.checked_sub(n) } else { value.checked_add(n) }.ok_or("the address runs out of guest memory (below 0 or past 0xFFFFFFFF)")?;
     }
     Ok(value)
 }
@@ -86,9 +89,23 @@ pub fn holders(targets: &[u32], max_offset: u32, per_target: usize,
                 break;
             }
             let list = found.entry(t).or_default();
-            // Image holders are kept past the limit: a path starts there.
-            if list.len() < per_target || (IMAGE.0..IMAGE.1).contains(&address) {
-                list.push(Link { holder: address, offset: t - word });
+            let link = Link { holder: address, offset: t - word };
+            // Image holders are kept past the limit: a path starts there. Of the others, the
+            // per_target nearest (smallest offset), not the first met in address order: a target
+            // held by many words far below it keeps the one at offset 0 found late.
+            if (IMAGE.0..IMAGE.1).contains(&address) {
+                list.push(link);
+                continue;
+            }
+            let others = list.iter().filter(|l| !(IMAGE.0..IMAGE.1).contains(&l.holder)).count();
+            if others < per_target {
+                list.push(link);
+            } else if let Some(far) = list.iter_mut()
+                .filter(|l| !(IMAGE.0..IMAGE.1).contains(&l.holder))
+                .max_by_key(|l| l.offset)
+                .filter(|l| l.offset > link.offset)
+            {
+                *far = link;
             }
         }
     });
@@ -160,6 +177,8 @@ mod tests {
         assert!(resolve("[0x1234]", &read).is_err());
         assert!(resolve("[0x82000010", &read).is_err());
         assert!(resolve("0x10 junk", &read).is_err());
+        assert!(resolve("0xFFFFFFF0+0x20", &read).is_err());
+        assert!(resolve("0x10-0x20", &read).is_err());
     }
 
     #[test]
@@ -177,5 +196,19 @@ mod tests {
         let m2 = memory();
         let read = |a: u32| m2.get(&a).copied();
         assert_eq!(resolve(&paths[0], &read), Ok(0x5000_0110));
+    }
+
+    #[test]
+    fn keeps_the_nearest_holders() {
+        // Three far holders met first, the one at offset 0 last; room for 2: the nearest two kept.
+        let words = [(0x4000_0000, 0x5000_0000), (0x4000_0004, 0x5000_0010), (0x4000_0008, 0x5000_0020), (0x7000_0000, 0x5000_0100)];
+        let found = holders(&[0x5000_0100], 0x400, 2, &mut |f| {
+            for &(a, w) in &words {
+                f(a, w);
+            }
+        });
+        let mut kept: Vec<(u32, u32)> = found[&0x5000_0100].iter().map(|l| (l.holder, l.offset)).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, [(0x4000_0008, 0xE0), (0x7000_0000, 0)]);
     }
 }

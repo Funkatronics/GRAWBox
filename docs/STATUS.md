@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-12-04. "CPU runs" are automated runs drawn on the CPU, used until 2026-11-29; "tester" is a person on a real
+Updated 2026-12-06. "CPU runs" are automated runs drawn on the CPU, used until 2026-11-29; "tester" is a person on a real
 GPU. Since 2026-11-30 automated runs use a real GPU too.
 
 ## Real GPU runs (from 2026-11-30)
@@ -12,6 +12,13 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   (`tools/plans/graw1-training.txt`, run with `cargo xtask live playtest`) plays GRAW 1 training from its start to
   objective 6's heal instructions in about 9 minutes; the heal is not done yet. How to run it and the known problems:
   `docs/AGENT-PLAYTESTS.md`. Reaching objective 6 makes the squad bugs testable (#9, #55).
+  2026-12-06 (#90): the plan's actions wait on the game, not on timers (nine `settle` pauses of 1 to 5 s remain where
+  nothing to wait on is known yet): weapon and grenade choice, kit menus, rockets
+  and the start menus read from HUD and menu nodes in memory, the truck walk from a script state. The tactical map
+  is still read from captures (its pan not found in memory). All four fallback blocks were run once with their
+  first try skipped (`--skip`) and reached their states. Problems 4, 5 and 9 remain open. At times the game's
+  presents were held to 133 to 200 ms a frame for many minutes (cause not found) and runs failed on timing; check
+  the frame times in `run.log` before reading a failure.
 - Findings from CPU runs (0.2 to 2 fps) are suspect where timing matters: frame cap, stalls, HUD and loading
   behaviour, scripted input. Check them again before building on them.
 - Both games run at a steady 60 fps at 1280x720 in their first gameplay saves, the GPU about half busy. A remote

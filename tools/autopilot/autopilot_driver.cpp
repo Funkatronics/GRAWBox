@@ -7,11 +7,18 @@
 //   <time> stick <lx> <ly> <rx> <ry> hold <seconds>     -1 to 1
 //   <time> trigger <lt> <rt> hold <seconds>             0 to 1
 //   <time> release <part>[+<part>...]                   left, right, triggers, buttons or all
+//   <time> cancel                                       the live lines before it not begun by then dropped
+//                                                       (releases brought forward to it)
 //
 // Lines that overlap in time are merged: buttons together, the stronger trigger, the latest
-// non-zero stick axis. A release lets go of the named parts of every line before it, from its
-// time on, so a stick can be held for long and let go the moment it should stop (a zero stick
-// line can't do that: it doesn't override a held one).
+// non-zero stick axis. A release lets go of the named parts of every line before it that has begun
+// by its time, from its time on (a line set to begin later is not touched), so a stick can be held
+// for long and let go the moment it should stop (a zero stick line can't do that: it doesn't
+// override a held one). A cancel drops the live file's lines added before it and not begun by its
+// time (presses queued for later, when what they were for is done or the run was stopped), not
+// the start-up script's. A line due at the cancel's own time counts as begun and is kept: a step's
+// last press (cover-exit's Y) can be read in the same 50 ms as the cancel sent after it. To let go
+// of those too, a `release all` comes before the cancel (as the console stop sends).
 //
 // GRAWBOX_PAD_LIVE names a file that is read while the game runs: lines appended to it use the
 // same form, with times counted from when the line is read (0 = now). cargo xtask live writes it.
@@ -49,6 +56,8 @@ struct Event {
   PadState state;
   u8 release = 0;  // a release line: the parts it lets go of
   u64 order = 0;   // when it was added: a release acts on lines added before it
+  bool cancel = false;  // a cancel line: drops live lines added before it and not begun
+  bool live = false;    // from the live file (a cancel leaves the start-up script's lines alone)
 };
 
 constexpr PadDeviceID kPad{0x47425831ull};
@@ -80,6 +89,15 @@ bool ParseLine(const std::string& line, Event& event) {
   std::string kind;
   if (!(in >> event.begin >> kind)) {
     return false;
+  }
+  if (kind == "cancel") {
+    std::string extra;
+    if (in >> extra) {
+      return false;
+    }
+    event.cancel = true;
+    event.end = event.begin;
+    return true;
   }
   if (kind == "release") {
     static const std::map<std::string, u8> parts = {{"left", kLeft},         {"right", kRight},
@@ -146,7 +164,7 @@ class Driver final : public IInputDriver {
     std::ifstream file(path ? path : "");
     for (std::string line; std::getline(file, line);) {
       if (Event event; ParseLine(line, event)) {
-        Add(event);
+        Add(event, 0);
       }
     }
     if (const char* live = std::getenv("GRAWBOX_PAD_LIVE")) {
@@ -179,7 +197,8 @@ class Driver final : public IInputDriver {
       }
       u8 released = 0;
       for (const Event& later : events_) {
-        if (later.release && later.order > event.order && later.begin <= now) {
+        if (later.release && later.order > event.order && later.begin >= event.begin &&
+            later.begin <= now) {
           released |= later.release;
         }
       }
@@ -243,20 +262,60 @@ class Driver final : public IInputDriver {
       if (Event event; ParseLine(line, event)) {
         event.begin += now;
         event.end += now;
-        Add(event);
+        event.live = true;
+        Add(event, now);
       }
     }
   }
 
-  // A release is kept while any line it lets go of lasts, so it isn't dropped before them.
-  void Add(Event event) {
+  // The parts a line presses.
+  static u8 Parts(const Event& event) {
+    const PadState& s = event.state;
+    return (s.buttons ? kButtons : 0) | (s.left_trigger || s.right_trigger ? kTriggers : 0) |
+           (s.thumb_lx || s.thumb_ly ? kLeft : 0) | (s.thumb_rx || s.thumb_ry ? kRight : 0);
+  }
+
+  // A release acts on the lines added and begun before it. In force when added (`now`), one it lets
+  // go of whole ends there (and is dropped once past): live walks add a release and a hold at every
+  // change of push, and this keeps the list short. Otherwise the release is kept while any line it
+  // lets go of lasts, and lets go of them as it is read (GetDeviceState). A cancel drops the live
+  // lines queued after it, but a queued release it brings forward to its own time instead: what
+  // the release was to let go of has begun and would otherwise be held for its whole hold.
+  void Add(Event event, double now) {
     event.order = next_order_++;
-    if (event.release) {
-      for (const Event& earlier : events_) {
-        event.end = std::max(event.end, earlier.end);
+    if (event.cancel) {
+      for (Event& earlier : events_) {
+        if (earlier.live && earlier.begin > event.begin && !earlier.release) {
+          earlier.end = earlier.begin;  // never in force; dropped at the next read
+        }
       }
+      for (Event& earlier : events_) {
+        if (earlier.live && earlier.begin > event.begin && earlier.release) {
+          earlier.begin = earlier.end = event.begin;
+          Apply(earlier, now);
+        }
+      }
+      return;
+    }
+    if (event.release) {
+      Apply(event, now);
     }
     events_.push_back(event);
+  }
+
+  // A release on the lines added before it (by order) and begun by its time, as Add says.
+  void Apply(Event& release, double now) {
+    for (Event& earlier : events_) {
+      if (earlier.release || earlier.order > release.order || earlier.begin > release.begin ||
+          !(Parts(earlier) & release.release)) {
+        continue;
+      }
+      if (release.begin <= now && !(Parts(earlier) & ~release.release)) {
+        earlier.end = std::min(earlier.end, std::max(release.begin, earlier.begin));
+      } else {
+        release.end = std::max(release.end, earlier.end);
+      }
+    }
   }
 
   std::chrono::steady_clock::time_point start_;
