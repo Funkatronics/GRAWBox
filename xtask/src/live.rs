@@ -2393,6 +2393,37 @@ fn actors_soon(process: &Process, base: u64) -> Result<Vec<(u32, [f64; 3])>, Str
     }
 }
 
+/// How much of each character's object `dump-actors` writes.
+const ACTOR_DUMP: usize = 0x1000;
+
+/// Writes every listed character's object to `<run>/NAME.txt`: a line a word (offset, hex, as a
+/// float), after a line naming the object and its position. For finding fields such as health by
+/// comparing dumps taken alive, hit and dead.
+fn dump_actors(o: &Options, name: &str) -> Result<String, String> {
+    let (process, base) = sight(o)?;
+    let mut text = String::new();
+    let all = actors_soon(&process, base)?;
+    for (word, p) in &all {
+        let mut bytes = vec![0u8; ACTOR_DUMP];
+        if !process.read(base + *word as u64, &mut bytes) {
+            text.push_str(&format!("actor 0x{word:08X} ({:.2}, {:.2}, {:.2}) unreadable\n", p[0], p[1], p[2]));
+            continue;
+        }
+        text.push_str(&dump_text(*word, *p, &bytes));
+    }
+    let path = o.run_dir.join(format!("{name}.txt"));
+    fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(format!("{} characters to {}", all.len(), path.display()))
+}
+
+fn dump_text(word: u32, p: [f64; 3], bytes: &[u8]) -> String {
+    let mut text = format!("actor 0x{word:08X} ({:.2}, {:.2}, {:.2})\n", p[0], p[1], p[2]);
+    for (k, w) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        text.push_str(&format!("{:04X} {:08X} {}\n", k * 4, u32::from_be_bytes(*w), f32::from_be_bytes(*w)));
+    }
+    text
+}
+
 /// The characters' positions, from the list at GRAW1_ACTORS.
 fn actors(process: &Process, base: u64) -> Result<Vec<(u32, [f64; 3])>, String> {
     let list = address(process, base, GRAW1_ACTORS)?;
@@ -2493,14 +2524,26 @@ fn aim_within(o: &Options, view: &View, target: [f64; 3], tolerance: f64, second
     Ok(done)
 }
 
-/// Above this height a character is up: standing reads about 1.8, crouched 1.0 (one alive at
-/// objective 6, skipped at a limit of 1.0, held All_enemies_dead1 off). The dead lie at about 0.45,
-/// or 0.75 across objective 2's crates (one shot at 31 times at a limit of 0.7, 2026-12-06): 0.85
-/// is between, with 0.1 to 0.15 either side. A world height, measured where the training plan
-/// fights (objectives 2 and 6, ground at about 0): a fight on other ground (the raised area at
-/// about 10.5) needs its own. Not from the player's height: the player can stand higher than the
-/// enemies.
-const UP_HEIGHT: f64 = 0.85;
+/// A character's death marks in its object: bit 0x20000000 of the word at DEAD_FLAGS and the byte at
+/// DEAD_BYTE are both clear on everyone alive and both set on the dead. Read from dumps of objective
+/// 2's two enemies alive and dead, the player, and the entries 119 m up (2026-12-06). Height can't
+/// tell: hit or nearly hit an enemy flinches, kneels or bends, and the dead ragdoll flat or slumped
+/// (a body across objective 2's crates read 0.85 and was shot at 40 times).
+const DEAD_FLAGS: u64 = 0x74;
+const DEAD_BYTE: u64 = 0x520;
+
+/// Whether the character object at `word` is marked dead (either mark), or can't be read.
+fn is_dead(process: &Process, base: u64, word: u32) -> bool {
+    let (mut flags, mut byte) = ([0u8; 4], [0u8; 1]);
+    if !process.read(base + word as u64 + DEAD_FLAGS, &mut flags) || !process.read(base + word as u64 + DEAD_BYTE, &mut byte) {
+        return true;
+    }
+    dead_marks(u32::from_be_bytes(flags), byte[0])
+}
+
+fn dead_marks(flags: u32, byte: u8) -> bool {
+    flags & 0x2000_0000 != 0 || byte != 0
+}
 
 /// Where the player is, for leaving them out of a target list: from the view, or when it doesn't
 /// read (leaned, aimed, being shot) where it last read.
@@ -2508,16 +2551,15 @@ fn player_now(view: &View) -> Option<[f64; 3]> {
     view.read().map(|s| s.player).or_else(|| LAST_SIGHT.lock().ok().and_then(|l| l.map(|(_, p)| p)))
 }
 
-/// The character standing nearest (x, y) within the radius. Standing (about 1.8 here) or
-/// crouching: the dead lie at about 0.45. Not the player (in the list too): none within 2 m of
-/// `player`, when it was read.
-fn nearest_standing(all: Vec<(u32, [f64; 3])>, near: (f64, f64), radius: f64, player: Option<[f64; 3]>) -> Option<(u32, [f64; 3])> {
+/// The living character nearest (x, y) within the radius (`alive` says who is: is_dead). Not the
+/// player (in the list too): none within 2 m of `player`, when it was read.
+fn nearest_standing(all: Vec<(u32, [f64; 3])>, near: (f64, f64), radius: f64, player: Option<[f64; 3]>, alive: impl Fn(u32) -> bool) -> Option<(u32, [f64; 3])> {
     let from = |p: &[f64; 3]| (p[0] - near.0).hypot(p[1] - near.1);
     let me = |p: &[f64; 3]| player.is_some_and(|m| (p[0] - m[0]).hypot(p[1] - m[1]) < 2.0);
     // Nor the entries about 117 m up that wander the map (not people on the ground): one inside
     // the circle had order-at aim 66 degrees up.
     let level = |p: &[f64; 3]| player.map_or(p[2] < 50.0, |m| (p[2] - m[2]).abs() < 15.0);
-    all.into_iter().filter(|(_, p)| p[2] > UP_HEIGHT && from(p) <= radius && !me(p) && level(p)).min_by(|(_, a), (_, b)| from(a).total_cmp(&from(b)))
+    all.into_iter().filter(|(id, p)| from(p) <= radius && !me(p) && level(p) && alive(*id)).min_by(|(_, a), (_, b)| from(a).total_cmp(&from(b)))
 }
 
 /// Aims at the character standing nearest (x, y) and orders the squad onto it (UP, aim held), as
@@ -2534,7 +2576,7 @@ fn order_at(o: &Options, near: (f64, f64), radius: f64) -> Result<String, String
         if !process.running() {
             return Err("the game exited".into());
         }
-        if let Some(found) = nearest_standing(actors(&process, base).unwrap_or_default(), near, radius, player_now(&view)) {
+        if let Some(found) = nearest_standing(actors(&process, base).unwrap_or_default(), near, radius, player_now(&view), |id| !is_dead(&process, base, id)) {
             break found;
         }
         if clock.elapsed() >= Duration::from_secs(15) {
@@ -2710,10 +2752,8 @@ fn fire_at(o: &Options, near: (f64, f64), shots: usize, radius: f64, reached: &A
     std::thread::sleep(Duration::from_millis(700));
     let mut last = String::new();
     let mut fired = 0;
-    // The character shot at, kept while it is up (above UP_HEIGHT: the dead lie at about 0.45); then
-    // whoever stands nearest within the radius (6 m unless given): objective 2 has two enemies,
-    // 3.4 m apart; a patrol walks. Not a list of the downed: hit, an enemy reads low
-    // for a moment and gets up (left standing, struck off after one shot).
+    // The character shot at, kept while it is alive (is_dead); then the living one nearest within
+    // the radius (6 m unless given): objective 2 has two enemies, 3.4 m apart; a patrol walks.
     let mut locked: Option<u32> = None;
     // Only shots fired count towards N: a look that finds nobody standing doesn't use one up. Nobody
     // standing for 60 s in a row ends it (a step without an until).
@@ -2728,7 +2768,8 @@ fn fire_at(o: &Options, near: (f64, f64), shots: usize, radius: f64, reached: &A
         }
         let all = actors(&process, base).unwrap_or_default();
         let kept = locked.and_then(|id| all.iter().find(|(a, _)| *a == id).copied());
-        let standing = kept.filter(|(_, p)| p[2] > UP_HEIGHT).or_else(|| nearest_standing(all, near, radius, player_now(&view)));
+        let alive = |id: u32| !is_dead(&process, base, id);
+        let standing = kept.filter(|(id, _)| alive(*id)).or_else(|| nearest_standing(all, near, radius, player_now(&view), alive));
         // Nobody standing just now (all hit at once, or getting up): a look again shortly; the
         // step's until bounds it.
         let Some((id, target)) = standing else {
@@ -3296,7 +3337,7 @@ pub fn parse_plan(text: &str) -> Result<Vec<Step>, String> {
                 Pattern::new(&action[1]).map_err(|e| format!("line {}: {e}", n + 1))?;
             }
             Some("map-onto") if action.len() == 1 || (action.len() == 3 && action[1..].iter().all(|a| a.parse::<f64>().is_ok_and(f64::is_finite))) => {}
-            Some("shot") if action.len() == 2 && action[1].chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => {}
+            Some("shot" | "dump-actors") if action.len() == 2 && action[1].chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => {}
             Some("order-at") => numbers(2, 3)?,
             Some("heal-near") => numbers(2, 3)?,
             Some("order-heal") => numbers(2, 3)?,
@@ -3667,6 +3708,7 @@ fn run_action(o: &Options, action: &[String], reached: &AtomicBool) -> Result<St
             s.name = Some(format!("{}.png", action[1]));
             shot(&s)
         }
+        "dump-actors" => dump_actors(o, &action[1]),
         "order-at" => order_at(o, (f(1).unwrap_or(0.0), f(2).unwrap_or(0.0)), f(3).unwrap_or(6.0)),
         "heal-near" => heal_near(o, (f(1).unwrap_or(0.0), f(2).unwrap_or(0.0)), f(3).unwrap_or(6.0), reached),
         "order-heal" => order_heal(o, (f(1).unwrap_or(0.0), f(2).unwrap_or(0.0)), f(3).unwrap_or(6.0), reached),
@@ -4531,12 +4573,17 @@ mod tests {
         assert!(position_near(&quad([66.3, 22.8, 1.8, 1.0]), [69.2, 23.5, 1.8], 6.0).is_some_and(|p| (p[0] - 66.3).abs() < 1e-4 && (p[1] - 22.8).abs() < 1e-4));
         assert!(position_near(&quad([66.3, 22.8, 1.8, 0.0]), [69.2, 23.5, 1.8], 6.0).is_none() && position_near(&quad([66.3, 22.8, 119.0, 1.0]), [69.2, 23.5, 1.8], 6.0).is_none());
         assert!(parse_plan("shot order-1").is_ok() && parse_plan("shot ../x").is_err() && parse_plan("shot").is_err());
+        assert!(parse_plan("dump-actors alive").is_ok() && parse_plan("dump-actors ../x").is_err());
+        assert_eq!(dump_text(0x40000000, [1.0, 2.0, 0.5], &1.0f32.to_be_bytes()), "actor 0x40000000 (1.00, 2.00, 0.50)\n0000 3F800000 1\n");
         assert!(parse_plan("order-at 1 2").is_ok() && parse_plan("order-at 1 2 30").is_ok() && parse_plan("order-at 1").is_err());
-        let all = || vec![(1, [5.0, 0.0, 1.8]), (2, [2.0, 0.0, 0.45]), (3, [3.0, 0.0, 1.8]), (4, [40.0, 0.0, 1.8])];
-        let near = nearest_standing(all(), (0.0, 0.0), 10.0, None);
-        assert_eq!(near.map(|(id, _)| id), Some(3)); // the dead (2) and the far (4) left out
-        assert_eq!(nearest_standing(all(), (0.0, 0.0), 10.0, Some([2.8, -0.5, 1.8])).map(|(id, _)| id), Some(1)); // and the player
-        assert_eq!(nearest_standing(vec![(5, [1.0, 0.0, 119.0]), (1, [5.0, 0.0, 1.8])], (0.0, 0.0), 10.0, None).map(|(id, _)| id), Some(1)); // and those up high
+        // 2 is dead though it reads tall (slumped across crates); 3 is alive though kneeling low.
+        let all = || vec![(1, [5.0, 0.0, 1.8]), (2, [2.0, 0.0, 0.85]), (3, [3.0, 0.0, 0.6]), (4, [40.0, 0.0, 1.8])];
+        let alive = |id: u32| id != 2;
+        assert_eq!(nearest_standing(all(), (0.0, 0.0), 10.0, None, alive).map(|(id, _)| id), Some(3)); // the dead (2) and the far (4) left out
+        assert_eq!(nearest_standing(all(), (0.0, 0.0), 10.0, Some([2.8, -0.5, 1.8]), alive).map(|(id, _)| id), Some(1)); // and the player
+        assert_eq!(nearest_standing(vec![(5, [1.0, 0.0, 119.0]), (1, [5.0, 0.0, 1.8])], (0.0, 0.0), 10.0, None, alive).map(|(id, _)| id), Some(1)); // and those up high
+        // The marks as read from the game: alive 0 and 0, dead 0x20000000 and 1.
+        assert!(!dead_marks(0, 0) && dead_marks(0x2000_0000, 1) && dead_marks(0x2000_0000, 0) && dead_marks(0, 1));
     }
     #[test]
     fn parses_actions() {
