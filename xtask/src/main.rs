@@ -9,8 +9,10 @@ mod live;
 mod match_functions;
 mod package;
 mod pattern;
+mod pointers;
 mod recipes;
 mod release;
+mod watch;
 mod win;
 
 const USAGE: &str = "\
@@ -27,7 +29,8 @@ cargo xtask <command>
     fetch-fonts      download the launcher's font into launcher/fonts
     fetch-native <rexglue-sdk clone>
                      get the SDK sources the native renderer is built with into .tools
-    live <start|press|shot|wait|peek|poke|scan|states|stop> --run-dir F [...]
+    live <start|press|shot|wait|peek|poke|scan|states|watch|pointers|views|characters|menu|texts|nodes|buttons|goto|look|turn|plan|playtest|record|stop>
+                     --run-dir F [...]
                      run a game build step by step: presses, captures, its memory and script
                      states (see live --help)
     image-strings <image> [--base A] [--min N] [--pattern R]

@@ -6,7 +6,7 @@
 use std::ffi::c_void;
 
 type HANDLE = *mut c_void;
-type HWND = *mut c_void;
+pub type HWND = *mut c_void;
 type HDC = *mut c_void;
 
 #[repr(C)]
@@ -56,6 +56,8 @@ struct BITMAPINFO {
 
 #[link(name = "kernel32")]
 extern "system" {
+    fn GetLastError() -> u32;
+    fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
     fn GetLocalTime(time: *mut SYSTEMTIME);
     fn OpenProcess(access: u32, inherit: i32, id: u32) -> HANDLE;
     fn GetProcessTimes(
@@ -77,6 +79,187 @@ extern "system" {
         size: usize,
         written: *mut usize,
     ) -> i32;
+    fn ResumeThread(h: HANDLE) -> u32;
+    fn CreateProcessW(
+        application: *const u16,
+        command_line: *mut u16,
+        process_attributes: *const c_void,
+        thread_attributes: *const c_void,
+        inherit_handles: i32,
+        flags: u32,
+        environment: *const c_void,
+        current_directory: *const u16,
+        startup: *const STARTUPINFOW,
+        info: *mut PROCESS_INFORMATION,
+    ) -> i32;
+}
+
+#[repr(C)]
+struct STARTUPINFOW {
+    cb: u32,
+    reserved: *mut u16,
+    desktop: *mut u16,
+    title: *mut u16,
+    x: u32,
+    y: u32,
+    x_size: u32,
+    y_size: u32,
+    x_count_chars: u32,
+    y_count_chars: u32,
+    fill_attribute: u32,
+    flags: u32,
+    show_window: u16,
+    reserved2_size: u16,
+    reserved2: *mut u8,
+    std_input: HANDLE,
+    std_output: HANDLE,
+    std_error: HANDLE,
+}
+
+#[repr(C)]
+struct PROCESS_INFORMATION {
+    process: HANDLE,
+    thread: HANDLE,
+    process_id: u32,
+    thread_id: u32,
+}
+
+fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    s.encode_wide().chain([0]).collect()
+}
+
+/// One argument quoted the way the C runtime splits a command line.
+pub fn quote_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '\n', '\x0B', '"']) {
+        return arg.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut slashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => slashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', slashes * 2 + 1));
+                out.push('"');
+                slashes = 0;
+            }
+            _ => {
+                out.extend(std::iter::repeat_n('\\', slashes));
+                out.push(c);
+                slashes = 0;
+            }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', slashes * 2));
+    out.push('"');
+    out
+}
+
+/// Starts `exe` on its own: no console, and no handle of this process. The standard library starts
+/// a child with every inheritable handle, and the ones this process holds include the output pipe
+/// of whoever ran it (through cargo, which makes inheritable copies): a game started so keeps that
+/// pipe open, and the caller reading it waits until the game exits. `env` is added to this
+/// process's environment. `before_run` gets the id while the game is still suspended. Returns the
+/// process id and the game, by the handle CreateProcessW gave (full access): nothing to open
+/// again, so nothing that can fail to.
+pub fn start_detached(
+    exe: &std::path::Path,
+    args: &[String],
+    dir: &std::path::Path,
+    env: &[(String, std::ffi::OsString)],
+    before_run: impl FnOnce(u32),
+) -> Result<(u32, Process), String> {
+    const CREATE_SUSPENDED: u32 = 0x4;
+    const DETACHED_PROCESS: u32 = 0x8;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
+    const CREATE_UNICODE_ENVIRONMENT: u32 = 0x400;
+    let mut line: Vec<u16> = {
+        let mut s = quote_arg(&exe.to_string_lossy());
+        for a in args {
+            s.push(' ');
+            s.push_str(&quote_arg(a));
+        }
+        wide(s.as_ref())
+    };
+    let mut vars: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os()
+        .filter(|(k, _)| !env.iter().any(|(e, _)| k.to_string_lossy().eq_ignore_ascii_case(e)))
+        .chain(env.iter().map(|(k, v)| (k.into(), v.clone())))
+        .collect();
+    // The block is sorted by name, case aside.
+    vars.sort_by_key(|(k, _)| k.to_string_lossy().to_uppercase());
+    let mut block: Vec<u16> = Vec::new();
+    for (k, v) in &vars {
+        let mut entry = k.clone();
+        entry.push("=");
+        entry.push(v);
+        block.extend(wide(&entry));
+    }
+    block.push(0);
+    if vars.is_empty() {
+        block.push(0); // an empty block still ends with two nulls
+    }
+    let application = wide(exe.as_os_str());
+    let directory = wide(dir.as_os_str());
+    let startup = STARTUPINFOW {
+        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+        reserved: std::ptr::null_mut(),
+        desktop: std::ptr::null_mut(),
+        title: std::ptr::null_mut(),
+        x: 0,
+        y: 0,
+        x_size: 0,
+        y_size: 0,
+        x_count_chars: 0,
+        y_count_chars: 0,
+        fill_attribute: 0,
+        flags: 0,
+        show_window: 0,
+        reserved2_size: 0,
+        reserved2: std::ptr::null_mut(),
+        std_input: std::ptr::null_mut(),
+        std_output: std::ptr::null_mut(),
+        std_error: std::ptr::null_mut(),
+    };
+    let mut info = PROCESS_INFORMATION {
+        process: std::ptr::null_mut(),
+        thread: std::ptr::null_mut(),
+        process_id: 0,
+        thread_id: 0,
+    };
+    let ok = unsafe {
+        CreateProcessW(
+            application.as_ptr(),
+            line.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            CREATE_SUSPENDED | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT,
+            block.as_ptr().cast(),
+            directory.as_ptr(),
+            &startup,
+            &mut info,
+        )
+    };
+    if ok == 0 {
+        return Err(format!("{}: {}", exe.display(), std::io::Error::last_os_error()));
+    }
+    let game = Process(info.process);
+    unsafe {
+        // Created suspended: the caller records it (a console stop can then find it) before it runs.
+        before_run(info.process_id);
+        let resumed = ResumeThread(info.thread) != u32::MAX;
+        CloseHandle(info.thread);
+        // A game that never runs is no start: stopped, not left suspended.
+        if !resumed {
+            let stopped = game.kill();
+            return Err(format!(
+                "the game could not be resumed after its start ({})",
+                if stopped { "it was stopped" } else { "it may still be there, suspended" }
+            ));
+        }
+    }
+    Ok((info.process_id, game))
 }
 
 #[link(name = "user32")]
@@ -116,6 +299,10 @@ pub fn local_time() -> [u16; 7] {
 /// A process opened by id, closed when dropped.
 pub struct Process(HANDLE);
 
+// A process handle may be used from any thread (Windows keys it by process, not thread), and every
+// use is a query, a memory read or write or a kill, none of which needs the opening thread.
+unsafe impl Send for Process {}
+
 const PROCESS_TERMINATE: u32 = 0x0001;
 const PROCESS_VM_OPERATION: u32 = 0x0008;
 const PROCESS_VM_READ: u32 = 0x0010;
@@ -125,6 +312,23 @@ const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const STILL_ACTIVE: u32 = 259;
 
 impl Process {
+    /// Opened as open() does; or why not: true when no process has that id
+    /// (ERROR_INVALID_PARAMETER), false when one may (access refused).
+    pub fn open_or_gone(id: u32) -> Result<Process, bool> {
+        let h = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, id) };
+        if h.is_null() {
+            return Err(unsafe { GetLastError() } == 87);
+        }
+        Ok(Process(h))
+    }
+
+    /// Opened only to read its times: allowed on processes that refuse terminate rights (one
+    /// started elevated, from a normal shell).
+    pub fn open_query(id: u32) -> Option<Process> {
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id) };
+        (!h.is_null()).then_some(Process(h))
+    }
+
     pub fn open(id: u32) -> Option<Process> {
         let h = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, id) };
         (!h.is_null()).then_some(Process(h))
@@ -279,6 +483,35 @@ pub fn capture(h: HWND) -> Result<(u32, u32, Vec<u8>), String> {
     }
 }
 
+/// The game's picture in its window: the client area cropped to the centred rectangle of the
+/// picture's shape (`shape`, its resolution's width and height). A window of another shape
+/// (maximized on another display) shows the picture with black bars, and the screen checks read
+/// positions in the picture, not in the window.
+pub fn capture_frame(h: HWND, shape: (u32, u32)) -> Result<(u32, u32, Vec<u8>), String> {
+    let (w, ht, rgb) = capture(h)?;
+    if w == 0 || ht == 0 {
+        return Ok((w, ht, rgb));
+    }
+    let (sw, sh) = (shape.0 as u64, shape.1 as u64);
+    let (w64, h64) = (w as u64, ht as u64);
+    let (fw, fh) = if w64 * sh > h64 * sw {
+        (((h64 * sw + sh / 2) / sh) as u32, ht)
+    } else {
+        (w, ((w64 * sh + sw / 2) / sw) as u32)
+    };
+    let (fw, fh) = (fw.clamp(1, w), fh.clamp(1, ht));
+    if (fw, fh) == (w, ht) {
+        return Ok((w, ht, rgb));
+    }
+    let (x0, y0) = ((w - fw) / 2, (ht - fh) / 2);
+    let mut out = Vec::with_capacity((fw * fh * 3) as usize);
+    for y in y0..y0 + fh {
+        let row = ((y * w + x0) * 3) as usize;
+        out.extend_from_slice(&rgb[row..row + (fw * 3) as usize]);
+    }
+    Ok((fw, fh, out))
+}
+
 /// An RGB image as a PNG file. Deflate's stored blocks: no compression, but nothing to get wrong.
 fn crc32(data: &[u8]) -> u32 {
     !data.iter().fold(!0u32, |mut c, &b| {
@@ -359,4 +592,19 @@ mod tests {
         assert_eq!(&file[idat + 4..idat + 8], b"IDAT");
         assert_eq!(&file[idat + 8..idat + 15], &[0x78, 0x01, 1, 7, 0, 0xF8, 0xFF]);
     }
+
+    #[test]
+    fn quotes_arguments_as_the_c_runtime_splits_them() {
+        assert_eq!(quote_arg("--hid.drivers=autopilot"), "--hid.drivers=autopilot");
+        assert_eq!(quote_arg(r"--title.game_root=C:\a b\game"), r#""--title.game_root=C:\a b\game""#);
+        assert_eq!(quote_arg(r"C:\a b\"), r#""C:\a b\\""#);
+        assert_eq!(quote_arg(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(quote_arg(""), r#""""#);
+    }
+}
+
+/// Calls `handler` when the console is stopped (Ctrl+C, Ctrl+Break, closed, logoff, shutdown). It
+/// runs on a thread of its own; its return value says whether the stop is handled.
+pub fn on_console_stop(handler: unsafe extern "system" fn(u32) -> i32) -> bool {
+    unsafe { SetConsoleCtrlHandler(Some(handler), 1) != 0 }
 }
