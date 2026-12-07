@@ -14,7 +14,7 @@ cargo xtask live playtest --run-dir <run> --file tools/plans/graw1-training.txt 
     --game-root <game folder> --entry Yeti_Final_Xenon.exe --cache-root <cache folder>
 ```
 
-No save or profile is used: the game boots to the Campaign menu with Missions picked, A opens the Missions list with Training picked, and A starts training from its beginning. `playtest` starts the game, reads each of those two screens from memory before its A (the menu's title and picked button; an A the menu didn't take is pressed again, 3 times at most), plays the plan and stops the game whatever happened.
+No save or profile is used: the game boots to the Campaign menu with Missions picked, A opens the Missions list with Training picked, and A starts training from its beginning. `playtest` starts the game, reads each of those two screens from memory before its A (the menu's title and picked button; an A the menu didn't take is pressed again, 3 times at most), plays the plan and stops the game whatever happened. `--limit S` (900 unless given) is the whole run's hard limit: when it passes the game is stopped, whatever a step is waiting on.
 
 `--skip N[,N...]` (plan and playtest) leaves out those steps, numbered as the plan's output prints them, as if they had been tried and missed: the fallback block after them then has to reach the state. That is how the fallback blocks are tested. The plan ends at objective 6's heal instructions, about 8 to 9 minutes in (the heal is problem 9).
 

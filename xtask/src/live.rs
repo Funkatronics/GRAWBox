@@ -94,6 +94,8 @@ struct Options {
     pattern: Option<String>,
     min_draws: Option<f64>,
     timeout: u64,
+    /// playtest: the whole run's hard limit in seconds; the game is stopped when it passes.
+    limit: Option<u64>,
     address: Option<String>,
     length: Option<String>,
     out: Option<String>,
@@ -150,7 +152,7 @@ fn allowed(action: &str) -> &'static [&'static str] {
         "buttons" => &[],
         "turn" => &["--yaw", "--pitch", "--aim", "--tolerance", "--timeout", "--object"],
         "plan" => &["--file", "--from", "--skip", "--object", "--scripts"],
-        "playtest" => &["--exe", "--game-root", "--entry", "--user-root", "--cache-root", "--resolution", "--adapter", "--extra", "--file", "--from", "--skip", "--object", "--scripts"],
+        "playtest" => &["--exe", "--game-root", "--entry", "--user-root", "--cache-root", "--resolution", "--adapter", "--extra", "--file", "--from", "--skip", "--object", "--scripts", "--limit"],
         "record" => &["--out", "--timeout", "--object", "--scripts"],
         _ => &[],
     }
@@ -188,6 +190,7 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
             "--pattern" => o.pattern = Some(value()?),
             "--min-draws" => o.min_draws = Some(number(a, value()?)?),
             "--timeout" => o.timeout = number(a, value()?)?,
+            "--limit" => o.limit = Some(number(a, value()?)?),
             "--address" => o.address = Some(value()?),
             "--length" => o.length = Some(value()?),
             "--out" => o.out = Some(value()?),
@@ -734,14 +737,21 @@ fn write_lines(run_dir: &Path, lines: &[&str]) -> Result<String, String> {
     });
     let line = lines.join("; ");
     let pad = run_dir.join("pad-live.txt");
-    // The driver reads the file every 50 ms and can have it open: try again for a moment.
+    // The driver reads the file every 50 ms and can have it open: opening is tried again for a
+    // moment. Not the write: one that failed partway has appended lines the driver will run, and
+    // writing it all again would run them twice.
     let mut tries = 0;
     loop {
-        let written = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(&pad)
-            .and_then(|mut f| f.write_all(text.as_bytes()));
+        let opened = OpenOptions::new().append(true).create(true).open(&pad);
+        let written = match opened {
+            Ok(mut f) => f.write_all(text.as_bytes()).map_err(|e| format!("{}: {e} (some lines may have gone)", pad.display())),
+            Err(e) if tries >= 20 => Err(format!("{}: {e}", pad.display())),
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(25));
+                continue;
+            }
+        };
         match written {
             Ok(()) => {
                 if lets_go_of_lt {
@@ -749,11 +759,7 @@ fn write_lines(run_dir: &Path, lines: &[&str]) -> Result<String, String> {
                 }
                 return Ok(format!("sent: {line}"));
             }
-            Err(e) if tries >= 20 => return Err(format!("{}: {e}", pad.display())),
-            Err(_) => {
-                tries += 1;
-                std::thread::sleep(Duration::from_millis(25));
-            }
+            Err(e) => return Err(e),
         }
     }
 }
@@ -2899,7 +2905,7 @@ impl<'a> View<'a> {
             let Some(mut s) = self.read_at(path, *player, *camera) else { continue };
             // The last reading is kept across Views (each step makes a new one), and with none yet the
             // fixed address is not taken at all: it would only have to agree with itself after.
-            let last = self.last.get().or(*LAST_SIGHT.lock().unwrap());
+            let last = self.last.get().or(*LAST_SIGHT.lock().unwrap_or_else(|e| e.into_inner()));
             if i >= self.fixed_from {
                 let Some((heading, at)) = last else { continue };
                 let off = ((s.heading - heading + 540.0).rem_euclid(360.0) - 180.0).abs();
@@ -2909,7 +2915,7 @@ impl<'a> View<'a> {
             }
             s.source = i;
             self.last.set(Some((s.heading, s.player)));
-            *LAST_SIGHT.lock().unwrap() = Some((s.heading, s.player));
+            *LAST_SIGHT.lock().unwrap_or_else(|e| e.into_inner()) = Some((s.heading, s.player));
             return Some(s);
         }
         None
@@ -4301,6 +4307,9 @@ fn wait_screen(o: &Options, want: StartScreen, seconds: u64) -> Result<String, S
     }
 }
 
+/// playtest's hard limit unless --limit is given: the training plan takes about 8 minutes.
+const PLAYTEST_LIMIT: u64 = 900;
+
 /// A whole run: start, the first frame stats (2 min at most), then into training from the start
 /// screens, each read from the game's memory before its A (Campaign menu, Missions picked: A;
 /// Missions list: A on Training), the plan; then the game is stopped, whatever happened. No profile
@@ -4346,11 +4355,38 @@ fn playtest(o: &Options) -> Result<String, String> {
                 },
             }
         }
-        send(&o.run_dir, "A hold 0.2")?; // Training: it loads, and the plan's first step waits for it
+        // Training: it loads, and the plan's first step waits for it. Only while the list is still
+        // up: a retry A above can have landed on it as it came up and started Training already.
+        match wait_screen(o, StartScreen::MissionsList, 2) {
+            Ok(_) => {
+                send(&o.run_dir, "A hold 0.2")?;
+            }
+            Err(e) if screen_missed(&e) => eprintln!("start: the Missions list gone before its A: Training started by the last retry"),
+            Err(e) => return Err(e),
+        }
         plan(o)
     };
+    // The hard limit: the game is stopped when it passes, whatever a step is waiting on.
+    let limit = Duration::from_secs(o.limit.unwrap_or(PLAYTEST_LIMIT));
+    let finished = std::sync::Arc::new(AtomicBool::new(false));
+    let watchdog = {
+        let (o, finished) = (o.clone(), finished.clone());
+        std::thread::spawn(move || {
+            if until(limit.as_secs_f64(), &|| finished.load(Ordering::SeqCst)) {
+                return None;
+            }
+            eprintln!("playtest: the limit of {} s passed; stopping the game", limit.as_secs());
+            Some(stop(&o))
+        })
+    };
     let result = run();
-    match (result, stop(o)) {
+    finished.store(true, Ordering::SeqCst);
+    // Stopped at the limit: that stop's outcome is the one to tell, not a second stop's.
+    let stopped = match watchdog.join() {
+        Ok(Some(said)) => said.map(|s| format!("{s} at the {} s limit", limit.as_secs())),
+        _ => stop(o),
+    };
+    match (result, stopped) {
         (Ok(done), Ok(said)) => Ok(format!("{done}; the game {said}")),
         (Ok(done), Err(e)) => Err(format!("{done}; but the game could not be stopped: {e}")),
         (Err(e), Ok(_)) => Err(format!("{e}; the game stopped")),

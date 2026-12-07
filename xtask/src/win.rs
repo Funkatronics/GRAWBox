@@ -175,6 +175,9 @@ pub fn start_detached(exe: &std::path::Path, args: &[String], dir: &std::path::P
         block.extend(wide(&entry));
     }
     block.push(0);
+    if vars.is_empty() {
+        block.push(0); // an empty block still ends with two nulls
+    }
     let application = wide(exe.as_os_str());
     let directory = wide(dir.as_os_str());
     let startup = STARTUPINFOW {
