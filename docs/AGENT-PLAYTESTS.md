@@ -4,7 +4,7 @@ Automated runs that play the game through `cargo xtask live`: the tooling reads 
 
 ## Gameplay Notes
 
-- **Aim out of cover:** at the edge of cover, facing out, hold LT to lean out and aim; RT shoots. The movement stick is not touched. Or whatever equivalent bindings are set for M&K.
+- **Aim out of cover:** at the edge of cover, facing out, hold LT to pop out and aim; RT shoots. The stick is for peeking. Peeking is useful to line up before aiming but only LT is needed once ready to aim. 
 - **Getting shot** shakes the screen and the weapon, blurs it and adds a red vignette. In training the instructor can also appear on the video com to say the hit would have been fatal, covering part of the screen. All of this gets in the way of captures and possibly of view readings.
 
 ## Running the training plan
