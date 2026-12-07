@@ -299,6 +299,40 @@ bool OverlayIs16x9(const DrawState& s, float& k) {
   return true;
 }
 
+// How an overlay drawn with the fixed 16:9 projection is narrowed: the new c4.x and c4.w. GRAW 1
+// places each element with c0..c3 (c3 = (0, 0, 0, 1)), its middle at (c0.w, c2.w) and its width
+// the length of c0's xyz, all before the projection, which is c4.x across and c5.z up (c7 =
+// (0, 0, 0, 1)). Narrowing the x row keeps each shape, but also pulls everything towards the
+// middle:
+// - an element at least as wide as the picture (the haze after a rocket, the red of a hit, about
+//   2.1 across in clip space) would leave the sides uncovered, so it is left stretched across;
+// - with the HUD at the edges or stretched across, an element out by the picture's edge (GRAW 1's
+//   direction arrows, around 0.7 to 0.8 from the middle) keeps its shape but goes where it would
+//   be stretched across, so it stays by the HUD frame. The reticle and its ticks stay in the
+//   middle.
+// Draws not placed this way are narrowed as a whole.
+void NarrowOverlay(const DrawState& s, float k, float* x_scale, float* x_offset) {
+  const uint32_t* c = &s.regs[XE_GPU_REG_SHADER_CONSTANT_000_X];
+  auto f = [&](uint32_t i) { return std::bit_cast<float>(c[i]); };
+  const float px = f(16), py = f(22);
+  *x_scale = px * k;
+  *x_offset = 0;
+  if (f(12) != 0 || f(13) != 0 || f(14) != 0 || f(15) != 1 || f(28) != 0 || f(29) != 0 ||
+      f(30) != 0 || f(31) != 1)
+    return;
+  const float width = std::sqrt(f(0) * f(0) + f(1) * f(1) + f(2) * f(2)) * px;
+  if (width >= 1.9f) {
+    *x_scale = px;
+    return;
+  }
+  static const bool spread = [] {
+    const std::string layout = REXCVAR_GET(graw_native_hud_layout);
+    return layout == "edges" || layout == "stretched";
+  }();
+  const float x = f(3) * px, y = f(11) * py;
+  if (spread && (std::fabs(x) >= 0.5f || std::fabs(y) >= 0.5f)) *x_offset = x * (1.0f - k);
+}
+
 // The GUI nodes the game is drawing, outermost first (grawbox_native_gui_node), on its drawing
 // thread.
 thread_local std::vector<uint32_t> t_gui_nodes;
@@ -323,9 +357,11 @@ static uint32_t LoadBE32(const uint8_t* p) {
 // The HUD's big pieces (the frame, its bars with what is drawn on them, overlays) go corner by
 // corner with the side each corner is on, so what crosses the middle stretches and the rest keeps
 // its shape; everything else keeps its shape and moves with the side its middle is on, so it stays
-// where it was on the pieces around it (GRAW 2's Cross-Com under the bend of the top bar, GRAW 1's
-// ammo beside its fire rate) and holds still while it grows or types in. A piece about centred
-// (over the middle, its middle within 64 pixels of it) stays.
+// where it was on the pieces around it (GRAW 1's ammo beside its fire rate) and holds still while
+// it grows or types in. A piece about centred (over the middle, its middle within 64 pixels of it)
+// stays. A piece hanging from a bar drawn as one quad across the whole picture (its top edge
+// within the bar, on the left: GRAW 2's Cross-Com under the bend of its top bar, the bend being
+// in the bar's texture) moves where the bar's stretch takes its middle, so it stays under the bend.
 //
 // Menus (the front end, the pause menu) keep the game's centred layout: the title hooks report a
 // frame that draws a menu button or list (grawbox_native_gui_menu).
@@ -362,10 +398,14 @@ class HudEdges {
       return aspect > 16.0 / 9.0 + 0.01 ? float(16.0 / 9.0 / aspect) : 1.0f;
     }();
     static const bool on = REXCVAR_GET(graw_native_hud_layout) == "edges";
+    if (!on || k == 1.0f || s.indexed) return {};
     // Menus keep the game's centred layout: in a frame that draws one so far, and the frame after
-    // one (its parts drawn before its first button).
-    // Screens other than the HUD's (GRAW 1's squad screen at a truck) also keep it.
-    if (!on || k == 1.0f || s.indexed || t_gui_menu || menu_last_frame_ || t_gui_screen == 0) return {};
+    // one (its parts drawn before its first button). Screens other than the HUD's (GRAW 1's kit
+    // menus at a drop point or truck) also keep it, but what spans their whole 1280 pixels (the
+    // dimming behind a kit menu) is stretched across so it covers the wide picture. Not in menus:
+    // the front end's background picture would lose its shape.
+    const bool menu = t_gui_menu || menu_last_frame_;
+    const bool keep = menu || t_gui_screen == 0;
     // Vertices per element: a quad list's quads, a triangle list's pairs of triangles, a
     // rectangle list's rectangles; a strip is one element.
     uint32_t per = 0;
@@ -423,21 +463,20 @@ class HudEdges {
     const std::vector<uint32_t>& path = t_gui_nodes;
     // A node holding another item than before is another element (its address reused): what it
     // drew before is not kept.
-    if (s.guest_base)
+    if (s.guest_base && !keep)
       for (const uint32_t node : path) {
         const uint32_t item = LoadBE32(s.guest_base + node + 8);
         auto [it, added] = items_.try_emplace(node, item);
         if (!added && it->second != item) {
           it->second = item;
           kept_.erase(node);
+          seen_.erase(node);
+          frame_.erase(node);
+          node_shifts_.erase(node);
+          last_node_shifts_.erase(node);
+          for (auto& f : history_) f.erase(node);
         }
       }
-    if (auto it = moved_.find(base);
-        it != moved_.end() && it->second.hash == XXH3_64bits(v, bytes)) {
-      for (const Box& bx : it->second.boxes) Note(path, bx);
-      if (it->second.placed && placed_.size() < kMaxPlaced) placed_.push_back(*it->second.placed);
-      return {base, bytes};
-    }
 
     // Byte of component c in a vertex: a float's dword, or a short's half of its dword.
     auto at = [&](uint32_t i, uint32_t comp) {
@@ -463,6 +502,54 @@ class HudEdges {
       p[2] = uint8_t(u >> 8);
       p[3] = uint8_t(u);
     };
+    if (auto it = moved_.find(base); it != moved_.end()) {
+      Done& d = it->second;
+      // Drawn again from the same start with another count, its first vertex as the last move
+      // left it (and not as the game wrote it, which it was too if that move was 0): the game did
+      // not write it anew, and moving would move those vertices twice. Any past the last count
+      // stay as they are.
+      if (d.bytes != bytes && d.head != d.pre && d.head == XXH3_64bits(v, stride)) {
+        d.last = frame_index_;
+        return {base, bytes};
+      }
+    }
+    if (auto it = moved_.find(base);
+        it != moved_.end() && it->second.hash == XXH3_64bits(v, bytes)) {
+      it->second.last = frame_index_;
+      if (keep) return {base, bytes};
+      for (const Box& bx : it->second.boxes) Note(path, bx);
+      if (auto& p = it->second.placed) {
+        // Placed whole before a bar it hangs from was drawn (the HUD's first frames), and not
+        // drawn anew since (its vertices stay as moved): moved again, by the difference.
+        float want = p->shift;
+        Hanging(p->box, k, &want);
+        if (std::fabs(want - p->shift) > 3.0f) {
+          for (uint32_t i = 0; i < s.count; ++i) put(i, cx, get(i, cx) + want - p->shift);
+          p->shift = want;
+          it->second.hash = XXH3_64bits(v, bytes);
+          it->second.head = XXH3_64bits(v, stride);
+        }
+        if (it->second.own && placed_.size() < kMaxPlaced) placed_.push_back(*p);
+        // Its node's move, so a redraw next frame keeps to it within 3 pixels.
+        if (it->second.node && node_shifts_.size() < kMaxNodes)
+          node_shifts_[it->second.node] = p->shift;
+      }
+      return {base, bytes};
+    }
+
+    const uint64_t pre = XXH3_64bits(v, stride);  // the first vertex as the game wrote it
+    // A triangle list is taken as quads only if each pair of triangles shares two corners.
+    if (per == 6)
+      for (uint32_t e = 0; e < s.count && per == 6; e += 6) {
+        int shared = 0;
+        for (uint32_t i = e; i < e + 3; ++i)
+          for (uint32_t j = e + 3; j < e + 6; ++j)
+            if (get(i, cx) == get(j, cx) && get(i, cy) == get(j, cy)) {
+              ++shared;
+              break;
+            }
+        if (shared < 2) per = 3;
+      }
     const uint32_t n = s.count / per;
     std::vector<Box> boxes(n);
     for (uint32_t q = 0; q < n; ++q) {
@@ -474,7 +561,26 @@ class HudEdges {
           return {};
         Grow(bx, {int(std::floor(x)), int(std::ceil(x)), int(std::floor(y)), int(std::ceil(y))});
       }
-      Note(path, bx);
+    }
+    // Counted once the whole draw passed: one that bails out leaves no boxes behind.
+    if (!keep)
+      for (const Box& bx : boxes) Note(path, bx);
+    if (keep) {
+      if (menu) return {};
+      bool any = false;
+      for (uint32_t q = 0; q < n; ++q) {
+        const Box& bx = boxes[q];
+        if (bx.x0 > 0 || bx.x1 < 1280) continue;
+        for (uint32_t i = q * per; i < q * per + per; ++i) put(i, cx, Wide(get(i, cx), k));
+        any = true;
+        if (trace_)
+          std::fprintf(trace_, "k %llu %u %d %d %d %d\n", (unsigned long long)frame_index_, q,
+                       bx.x0, bx.x1, bx.y0, bx.y1);
+      }
+      if (!any) return {};
+      Remember(base, {XXH3_64bits(v, bytes), {}, std::nullopt, true, 0, bytes,
+                      XXH3_64bits(v, stride), pre, frame_index_});
+      return {base, bytes};
     }
     if (trace_ && s.guest_base) {
       std::fprintf(trace_, "d %llu %08X", (unsigned long long)frame_index_, base);
@@ -492,6 +598,8 @@ class HudEdges {
     float shift = 0;
     bool whole = false;
     bool placed = false;  // a node placed whole
+    uint32_t placed_node = 0;
+    bool own = true;      // with its own box, not that of a bigger piece it is on
     // Tiles of a strip scrolled about the middle (GRAW 2's compass, its marks in the texture):
     // two or more quads 400 pixels or wider on one row stay where the game put them.
     bool strip = n >= 2;
@@ -512,10 +620,12 @@ class HudEdges {
       if (Place(nb, k, &shift)) {
         group = nb;
         whole = true;
+        Hanging(nb, k, &shift);
         // Within a bigger piece (an icon on a panel drawn from another node): as that one.
         if (const Placed* on = On(nb); on && on->box.x1 - on->box.x0 > nb.x1 - nb.x0) {
           group = on->box;
           shift = on->shift;
+          own = false;
         }
         // Within 3 pixels of its move in the last frame (its box or the piece it is on changed
         // a little): that move, so it does not twitch.
@@ -524,7 +634,10 @@ class HudEdges {
           shift = it->second;
         if (node_shifts_.size() < kMaxNodes) node_shifts_[path[i]] = shift;
         placed = true;
-        if (placed_.size() < kMaxPlaced) placed_.push_back({group, shift});
+        placed_node = path[i];
+        // Only the piece's own node lists it: a part listing the piece it is on too would keep
+        // that piece's move of the last frame going, even after the piece moved otherwise.
+        if (own && placed_.size() < kMaxPlaced) placed_.push_back({group, shift});
       }
     }
     // Lines over the node's quads of the last frame and this one so far (this draw's included),
@@ -553,6 +666,7 @@ class HudEdges {
           qs = Shift(g, k);  // a line of text, as one
         } else {
           across = bx.y1 - bx.y0 >= 300 || !Place(bx, k, &qs);
+          if (!across) Hanging(bx, k, &qs);
         }
       }
       for (uint32_t i = q * per; i < q * per + per; ++i) {
@@ -565,9 +679,9 @@ class HudEdges {
                      across ? Wide(float(bx.x0), k) - bx.x0 : qs, across ? 1 : 0, g.x0, g.x1,
                      g.y0, g.y1);
     }
-    if (moved_.size() > 4096) moved_.clear();
-    moved_[base] = {XXH3_64bits(v, bytes), std::move(boxes),
-                    placed ? std::optional<Placed>(Placed{group, shift}) : std::nullopt};
+    Remember(base, {XXH3_64bits(v, bytes), std::move(boxes),
+                    placed ? std::optional<Placed>(Placed{group, shift}) : std::nullopt, own,
+                    placed_node, bytes, XXH3_64bits(v, stride), pre, frame_index_});
     return {base, bytes};
   }
 
@@ -586,6 +700,8 @@ class HudEdges {
     leaf_quads_.clear();
     last_placed_.swap(placed_);
     placed_.clear();
+    last_bars_.swap(bars_);
+    bars_.clear();
     last_node_shifts_.swap(node_shifts_);
     node_shifts_.clear();
     history_.push_back(std::move(frame_));
@@ -716,8 +832,30 @@ class HudEdges {
     return true;
   }
 
+  // A bar drawn as one quad across the whole picture (GRAW 2's top and bottom bars, -1 to 1279):
+  // stretched across as a whole, so the bends in its texture spread out by 640 / k over 640.
+  static bool Bar(const Box& b) {
+    return b.x0 >= -2 && b.x0 <= 0 && b.x1 >= 1279 && b.x1 <= 1281 && b.y1 > b.y0 &&
+           b.y1 - b.y0 <= 64;
+  }
+  // For a piece hanging from such a bar on the left (its top edge within it, this frame so far or
+  // the last): `shift` becomes the move the bar's stretch gives its middle, so it stays under the
+  // bar's bend. GRAW 2's top bar bends only there, above the Cross-Com; on the right it runs
+  // straight and fades out, and the video feed below it goes with its side as usual.
+  void Hanging(const Box& b, float k, float* shift) const {
+    if (b.x0 + b.x1 >= 1280) return;
+    for (const auto* list : {&bars_, &last_bars_})
+      for (const Box& bar : *list)
+        if (bar.y0 <= b.y0 && b.y0 < bar.y1) {
+          const float middle = 0.5f * float(b.x0 + b.x1);
+          *shift = std::round((middle - 640.0f) * Side(k) / 640.0f);
+          return;
+        }
+  }
+
   // This frame's quad `b` counts toward each node on `path`.
   void Note(const std::vector<uint32_t>& path, const Box& b) {
+    if (Bar(b) && bars_.size() < 16) bars_.push_back(b);
     const uint32_t leaf = path.empty() ? 0u : path.back();
     if (b.x1 <= b.x0 || b.y1 <= b.y0) {
       // Empty (a space): not part of any line.
@@ -772,8 +910,27 @@ class HudEdges {
     uint64_t hash;                  // of the bytes after the move
     std::vector<Box> boxes;         // the quads before it
     std::optional<Placed> placed;   // the node placed whole it moved with
+    bool own = true;                // that node's own box, not a bigger piece it is on
+    uint32_t node = 0;              // that node (placed)
+    uint32_t bytes = 0;             // the draw's
+    uint64_t head = 0;              // hash of its first vertex after the move
+    uint64_t pre = 0;               // and before it
+    uint64_t last = 0;              // the last frame it was drawn in
   };
   std::unordered_map<uint32_t, Done> moved_;  // by vertex address
+  static constexpr size_t kMaxMoved = 16384;
+  // A draw's moved vertices. Past kMaxMoved, what was not drawn for longest goes first (addresses
+  // the games' vertex ring has moved on from), down to half: what is still drawn as moved must stay
+  // known, or it would be moved again.
+  void Remember(uint32_t base, Done d) {
+    if (moved_.size() >= kMaxMoved)
+      for (const uint64_t age : {kForget, uint64_t(60), uint64_t(2), uint64_t(0)}) {
+        std::erase_if(moved_, [&](const auto& e) { return frame_index_ - e.second.last > age; });
+        if (moved_.size() <= kMaxMoved / 2) break;
+      }
+    if (moved_.size() >= kMaxMoved) moved_.clear();
+    moved_[base] = std::move(d);
+  }
   std::unordered_map<uint32_t, Node> frame_;  // this frame's nodes
   std::deque<std::unordered_map<uint32_t, Node>> history_;  // the last frames'
   std::unordered_map<uint32_t, Node> seen_;   // all of them
@@ -787,6 +944,7 @@ class HudEdges {
   std::unordered_map<uint32_t, std::vector<Box>> leaf_quads_;  // this frame's, by last node
   std::unordered_map<uint32_t, std::vector<Box>> last_leaf_quads_;  // the last frame's
   std::vector<Placed> placed_, last_placed_;  // pieces placed whole, this frame and the last
+  std::vector<Box> bars_, last_bars_;  // bars across the whole picture, this frame and the last
   std::unordered_map<uint32_t, float> node_shifts_, last_node_shifts_;  // their nodes' moves
   uint64_t frame_index_ = 0;
   bool menu_last_frame_ = false;
@@ -3400,10 +3558,14 @@ void DrawRenderer::Impl::Draw(const DrawState& s, const DrawPrep* prep) {
     shift[1] = old_shift[1];
   } else if (float k; OverlayIs16x9(s, k)) {
     uint32_t* const row = const_cast<uint32_t*>(&s.regs[XE_GPU_REG_SHADER_CONSTANT_000_X + 4 * 4]);
-    const uint32_t old = row[0];
-    row[0] = std::bit_cast<uint32_t>(std::bit_cast<float>(old) * k);
+    const uint32_t old[2] = {row[0], row[3]};
+    float scale, offset;
+    NarrowOverlay(s, k, &scale, &offset);
+    row[0] = std::bit_cast<uint32_t>(scale);
+    row[3] = std::bit_cast<uint32_t>(offset);
     PackFloats(cb_float_vs, vs, s.regs, XE_GPU_REG_SHADER_CONSTANT_000_X);
-    row[0] = old;
+    row[0] = old[0];
+    row[3] = old[1];
     PackFloats(cb_float_ps, ps, s.regs, XE_GPU_REG_SHADER_CONSTANT_256_X);
   } else {
     PackFloats(cb_float_vs, vs, s.regs, XE_GPU_REG_SHADER_CONSTANT_000_X);

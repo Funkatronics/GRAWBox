@@ -101,9 +101,19 @@ fn round(v: f64) -> i64 {
     v.round_ties_even() as i64
 }
 
-/// The layout's move for a piece with this box (HudEdges::Shift).
-fn expected(group: &Box4, k: f64) -> i64 {
+/// A bar drawn as one quad across the whole picture (HudEdges::Bar), stretched as a whole.
+fn bar(b: &Box4) -> bool {
+    (-2..=0).contains(&b[0]) && (1279..=1281).contains(&b[1]) && b[3] > b[2] && b[3] - b[2] <= 64
+}
+
+/// The layout's move for a piece with this box (HudEdges::Shift), or for one hanging from a bar
+/// on the left, where the bar's stretch takes its middle (HudEdges::Hanging).
+fn expected(group: &Box4, k: f64, bars: &[Box4]) -> i64 {
     let middle = (group[0] + group[1]) as f64 / 2.0;
+    if group[0] + group[1] < 1280 && bars.iter().any(|b| b[2] <= group[2] && group[2] < b[3]) {
+        let side = round(640.0 / k - 640.0) as f64;
+        return round((middle - 640.0) * side / 640.0);
+    }
     if group[0] < 640 && 640 < group[1] && (middle - 640.0).abs() < 64.0 {
         return 0;
     }
@@ -199,12 +209,21 @@ fn report(frames: &BTreeMap<i64, Vec<Quad>>, aspect: f64) -> String {
     let k = (16.0 / 9.0) / aspect;
     let mut off = Counter::<Box4>::new();
     let mut apart = Counter::<(Box4, Box4)>::new();
-    for quads in frames.values() {
+    let mut last_bars: Vec<Box4> = Vec::new();
+    let mut last_frame = None;
+    for (&frame, quads) in frames {
+        let mut bars: Vec<Box4> = quads.iter().filter(|q| q.stretched && bar(&q.bounds)).map(|q| q.bounds).collect();
+        // The last frame's bars only when it is the one just before (HudEdges::Hanging).
+        if last_frame == Some(frame - 1) {
+            bars.extend(last_bars.iter().copied());
+        }
+        last_frame = Some(frame);
+        last_bars = quads.iter().filter(|q| q.stretched && bar(&q.bounds)).map(|q| q.bounds).collect();
         for q in quads {
             // Strips (two or more tiles 400 pixels or wider) stay; a placed node may keep last
             // frame's move within 3 pixels.
             let strip = q.group[1] - q.group[0] >= 400 && q.shift == 0.0;
-            if !q.stretched && !strip && (q.shift - expected(&q.group, k) as f64).abs() > 3.0 {
+            if !q.stretched && !strip && (q.shift - expected(&q.group, k, &bars) as f64).abs() > 3.0 {
                 off.add(&q.bounds);
             }
         }
@@ -257,9 +276,31 @@ mod tests {
         let k = (16.0 / 9.0) / (21.0 / 9.0);
         let side = round(640.0 / k - 640.0);
         assert_eq!(side, 200);
-        assert_eq!(expected(&[10, 100, 0, 10], k), -200);
-        assert_eq!(expected(&[1100, 1200, 0, 10], k), 200);
-        assert_eq!(expected(&[600, 700, 0, 10], k), 0);
+        assert_eq!(expected(&[10, 100, 0, 10], k, &[]), -200);
+        assert_eq!(expected(&[1100, 1200, 0, 10], k, &[]), 200);
+        assert_eq!(expected(&[600, 700, 0, 10], k, &[]), 0);
+    }
+
+    #[test]
+    fn hanging_from_a_bar_follows_its_stretch() {
+        let k = (16.0 / 9.0) / (21.0 / 9.0);
+        let bars = [[-1, 1279, 37, 69]];
+        // GRAW 2's Cross-Com: its middle (191) where the bar's stretch takes it.
+        assert_eq!(expected(&[92, 290, 48, 227], k, &bars), -140);
+        // Below the bar, or on the right (the video feed): with its side.
+        assert_eq!(expected(&[92, 290, 70, 227], k, &bars), -200);
+        assert_eq!(expected(&[910, 1194, 55, 267], k, &bars), 200);
+        let frames = parse(
+            "q 1 0 -1 1279 37 69 -200 1
+q 1 0 112 269 53 124 -140 0 92 290 48 227
+",
+        );
+        assert!(report(&frames, 21.0 / 9.0).contains("off the map: 0 quads"));
+        // A bar from the frame before counts; one from further back does not.
+        let next = parse("q 1 0 -1 1279 37 69 -200 1\nq 2 0 112 269 53 124 -140 0 92 290 48 227\n");
+        assert!(report(&next, 21.0 / 9.0).contains("off the map: 0 quads"));
+        let gap = parse("q 1 0 -1 1279 37 69 -200 1\nq 5 0 112 269 53 124 -200 0 92 290 48 227\n");
+        assert!(report(&gap, 21.0 / 9.0).contains("off the map: 0 quads"));
     }
 
     #[test]
