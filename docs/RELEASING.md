@@ -1,6 +1,6 @@
 # Releasing
 
-Releases are built on the developer's machine with `tools/release.ps1` and uploaded to GitHub with `gh`. CI cannot
+Releases are built on the developer's machine with `cargo xtask release` and uploaded to GitHub with `gh`. CI cannot
 make them: the programs are built from the owner's game files, which never leave that machine. CI
 (`.github/workflows/launcher.yml`) only builds and tests the launcher.
 
@@ -13,7 +13,7 @@ GRAWBox/
   GRAWBox.exe                      the launcher
   programs/graw1/, programs/graw2/ the built game programs, the native renderer, the ReXGlue runtime,
                                    the Visual C++ runtime, the default key files, and grawbox-recipes.bin
-                                   when private/recipes/<game>.bin exists (tools/make_recipes.ps1)
+                                   when private/recipes/<game>.bin exists (cargo xtask make-recipes)
   LICENSE, README.md, OFL-Rajdhani.txt
 ```
 
@@ -28,22 +28,22 @@ Asset names keep this pattern so update tools (Obtainium) can match them: `GRAWB
 1. `prod` is up to date with `main` through a pull request, it is checked out, and the tree is clean and pushed
    (the script checks the last two).
 2. The owner's files are extracted to `private/graw1/` and `private/graw2/` (`disc/`, `update/`), as for
-   `tools/build.ps1`.
+   `cargo xtask build`.
 3. `gh auth status` shows a login that can create releases on the repository.
 4. Release notes in `private/release/notes-vX.Y.Z.md`: what changed since the last release, known issues
    (docs/STATUS.md), and how to start (unzip, run GRAWBox.exe, add your own disc image and title update).
 
 ## Build, check, publish
 
-```powershell
+```
 # Build and zip only: private/release/vX.Y.Z/
-tools/release.ps1 -Version X.Y.Z -SdkSource <rexglue-sdk clone>
+cargo xtask release X.Y.Z --sdk-source <rexglue-sdk clone>
 # Smoke test the zip: unzip into a new folder, run GRAWBox.exe, set up both games, start each.
 # Then tag, push the tag and upload (the build is reused):
-tools/release.ps1 -Version X.Y.Z -SkipBuild -Publish -Notes private/release/notes-vX.Y.Z.md
+cargo xtask release X.Y.Z --skip-build --publish --notes private/release/notes-vX.Y.Z.md
 ```
 
-`-Prerelease` marks it a pre-release; Obtainium skips those unless told otherwise, so normal releases leave it off.
+`--prerelease` marks it a pre-release; Obtainium skips those unless told otherwise, so normal releases leave it off.
 
 The `<rexglue-sdk clone>` is ReXGlue v0.11.0 with `patches/` applied; the native renderer builds against its
 `thirdparty/`. The programs link against `.tools/rexglue-grawbox`, the same source installed.

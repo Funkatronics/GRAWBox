@@ -1,13 +1,13 @@
-# Builds and tests the launcher. Releases are made with tools/release.ps1 (docs/RELEASING.md): they need the
+# Builds and tests the launcher. Releases are made with cargo xtask release (docs/RELEASING.md): they need the
 # game programs, which CI cannot build.
 name: launcher
 
 on:
   push:
     branches: ["**"]
-    paths: ["launcher/**", "x360/**", "xtask/**", ".cargo/**", "Cargo.*", "input/keys.h", ".github/workflows/launcher.yml"]
+    paths: ["launcher/**", "x360/**", "xtask/**", ".cargo/**", "Cargo.*", "rustfmt.toml", "input/keys.h", ".github/workflows/launcher.yml"]
   pull_request:
-    paths: ["launcher/**", "x360/**", "xtask/**", ".cargo/**", "Cargo.*", "input/keys.h", ".github/workflows/launcher.yml"]
+    paths: ["launcher/**", "x360/**", "xtask/**", ".cargo/**", "Cargo.*", "rustfmt.toml", "input/keys.h", ".github/workflows/launcher.yml"]
 
 permissions:
   contents: read
@@ -21,13 +21,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Toolchain
-        run: rustup toolchain install stable --profile minimal
+        run: rustup toolchain install stable --profile minimal --component rustfmt
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             target
           key: launcher-${{ hashFiles('Cargo.lock') }}
+      - name: Format
+        run: cargo fmt --all --check
       - name: Font
         run: cargo xtask fetch-fonts
       - name: Test

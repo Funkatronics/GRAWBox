@@ -1,17 +1,31 @@
 # Status
 
-Updated 2026-11-30. "CPU runs" are automated runs drawn on the CPU, used until 2026-11-29; "tester" is a person on a real
+Updated 2026-12-06. "CPU runs" are automated runs drawn on the CPU, used until 2026-11-29; "tester" is a person on a real
 GPU. Since 2026-11-30 automated runs use a real GPU too.
 
 ## Real GPU runs (from 2026-11-30)
 
+- **Agent playtests** (#87): progress is read from the game's memory, not captures. In GRAW 1's training
+  a script block's text turns from reversed to readable as its state runs, so far as seen
+  (`cargo xtask live states`, `live wait --state`). Once, polling the blocks found by a first scan missed
+  a state `states` showed as entered, cause unknown; the wait rescans. A tracked plan
+  (`tools/plans/graw1-training.txt`, run with `cargo xtask live playtest`) plays GRAW 1 training from its start to
+  objective 6's heal instructions in about 9 minutes; the heal is not done yet. How to run it and the known problems:
+  `docs/AGENT-PLAYTESTS.md`. Reaching objective 6 makes the squad bugs testable (#9, #55).
+  2026-12-06 (#90): the plan's actions wait on the game, not on timers (nine `settle` pauses of 1 to 5 s remain where
+  nothing to wait on is known yet): weapon and grenade choice, kit menus, rockets
+  and the start menus read from HUD and menu nodes in memory, the truck walk from a script state. The tactical map
+  is still read from captures (its pan not found in memory). All four fallback blocks were run once with their
+  first try skipped (`--skip`) and reached their states. Problems 4, 5 and 9 remain open. At times the game's
+  presents were held to 133 to 200 ms a frame for many minutes (cause not found) and runs failed on timing; check
+  the frame times in `run.log` before reading a failure.
 - Findings from CPU runs (0.2 to 2 fps) are suspect where timing matters: frame cap, stalls, HUD and loading
   behaviour, scripted input. Check them again before building on them.
 - Both games run at a steady 60 fps at 1280x720 in their first gameplay saves, the GPU about half busy. A remote
   session can hold presents to about 30 fps: measure frame rates on a local display.
-- Test runs: `tools/live.ps1` (start, press, shot, stop) drives a game step by step, a press at a time, with a capture
-  to decide the next; the autopilot driver reads presses from a file while the game runs. The timed pad scripts are
-  not used any more. Runs are at 1280x720 unless the work needs more, with `grawbox-recipes.bin` beside the program
+- Test runs: `cargo xtask live` (start, press, shot, wait, stop) drives a game step by step, a press at a time,
+  with a capture to decide the next; peek, poke, scan and states read and write the game's memory (#87); the autopilot driver reads presses from a file while the game runs. The timed
+  pad scripts are not used any more. Runs are at 1280x720 unless the work needs more, with `grawbox-recipes.bin` beside the program
   (otherwise every shader compiles when first drawn) and a cache folder.
 - Renderer options come from `GRAWBOX_<NAME>` in the environment (`GRAWBOX_NATIVE_HUD_TRACE`,
   `GRAWBOX_NATIVE_CAPTURE_DIR`), not the command line. `draw-debug.txt` in the capture folder takes a number: 16 logs
@@ -19,13 +33,26 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 - The training saves don't show the whole HUD: the tutorials lock reload, prone, grenades and more until their part.
   GRAW 1's helicopter save reaches the first mission's landing in about three minutes. The tac map does open in GRAW 2's
   training.
-- **Pause flicker (#7) reproduced:** GRAW 1 after the landing, paused, one capture in 80 (35 s in) with violet streaks
-  across the sky; no alt-tab. Constant uploads are not kept across frames (`SyncListFrame`), so a stale upload is not
-  the cause. Next: compare each paused frame's draws with the last.
+- **Pause flicker (#7):** GRAW 1 after the landing, paused: single-frame streaks across the sky (violet, yellow),
+  caught by the glitch catcher (`GRAWBOX_NATIVE_GLITCH_CATCH=<prefix>`). In one run (with the draw log from #64)
+  they came every 210 frames, each on the first frame of a run of three depth-only boxes the game draws every ~35
+  frames (occlusion query proxies: VS 787062ED, no pixel shader, 36 indices over 8 vertices); in another the gaps
+  were 33 to 108 frames, no draw log there. Without a capture folder (no debug polling) the gaps are all multiples
+  of 42 frames: the paused 14-frame pass (418 draws on the depth target `10000410` instead of 87/237) and the three
+  kinds of paused frame. The draws' inputs repeat, and the SDK's fake query answers are consistent through the pause.
+  Not the cause: the query value (100000 doesn't stop it), the boxes' own draws (skipping them doesn't), the
+  polling. Answering every query with 1000 turns the world mostly black (maybe #11 too). Next: what the 14-frame
+  pass writes that the flash frame's draws read.
 - **Ultrawide HUD (#55) and tac map (#61):** open PRs waiting for a player test. HUD pieces move with their side of
   the picture (640 / k - 640 pixels), menus stay centred (the games' menu button and list classes: GRAW 1 0x82001428
   and 0x820007B8, GRAW 2 0x820A54C8 and 0x820A4DE8). The map is a 3D view in a 768x598 viewport at 512,64; its
   viewport is narrowed instead of stretched, and only views of the whole picture get the wide aspect.
+- **Also waiting for a player test:** frame rate setting, 60 or Unlocked (#65); GRAW 1 menu X and Y key caps (#73).
+  The draw log for #7 (#64) is built and checked, left for the owner to merge.
+- **Leaving campaign mode (GRAW 1) or single player mode (GRAW 2) hangs** on a black window (#74): the game asks
+  to launch another title, the SDK terminates it and never reports the exit, so its Restart / Exit prompt never shows.
+  Quit game in the pause menu is fine. #80 restarts the program instead (back at the campaign or single player menu);
+  closing to the launcher would be one line per game. The owner picks.
 
 ## Where it stands
 
@@ -41,20 +68,21 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   tail, system info, keys; paths and names scrubbed). The launcher's "Report a problem" packs it with settings and saves
   and opens the playtest issue form. Every build has an id from `git describe`, logged at start and in reports.
 - **Shader stutter** (#1): hitch lines in the log name their cause; "Wait for new shaders" can be turned off (tester:
-  much smoother, brief pop-in). Recipes (`tools/make_recipes.ps1`, `grawbox-recipes.bin` beside the program) plus the
+  much smoother, brief pop-in). Recipes (`cargo xtask make-recipes`, `grawbox-recipes.bin` beside the program) plus the
   games' own shaders from `NewYetiShadersX360.sdf` warm pixel stages before play; on a real GPU the fresh-cache shader
   waits went from 116 ms to 16 ms. Drawn shaders patched from disc ones are rebuilt from the .sdf too: the recipe keeps
   the disc entry and XOR deltas of the patched dwords, checked against the drawn hash. From an hour's soak of each game
   (CPU runs): GRAW 1 501 recipes, 98 of 104 vertex and 142 of 287 pixel shaders as patches; GRAW 2 566 recipes, 168 of 180
   vertex and 139 of 312 pixel. The rest matched no disc shader and are still built when first drawn.
-  Whether recipe files ship in releases is the owner's call; `tools/release.ps1` takes `private/recipes/<game>.bin`.
+  Whether recipe files ship in releases is the owner's call; `cargo xtask release` takes `private/recipes/<game>.bin`.
 - **Long stalls** (#34): the game thread waiting for other game threads (WaitForMultipleObjects in what looks like the
   main loop, `sub_822451F8` in GRAW 1). The stall sampler logs where the game thread was and which other threads were
   busy; the next playtest should say what the main thread waits for.
 - **Review backlog** closed: launcher save times read every 2 s and a Classic keys button (#26, #28); key caps
   redrawn when a prompt sheet streams in (#23); SDL pads switch prompts back to buttons (#24); pointer hiding only
   on the game's window (#25); the present fits 16:9 again (#27); each wheel notch one timed press (#29).
-- GRAW 1 prompts (#12): the X, Y, trigger and BACK sheets don't load in the first 650 s of training, so they weren't
+- GRAW 1 prompts (#12): the menus' X and Y are 32x32 textures of their own (load list, controller screen; #73). The
+  trigger and BACK sheets don't load in the first 650 s of training or in the menus, so they weren't
   found yet. `GRAWBOX_NATIVE_PROMPT_DUMP=<folder>` dumps the small textures to look for them.
 - **DRED** (#8): the game turns on D3D12 Device Removed Extended Data at start (`GRAWBOX_DRED=0` turns it off; the start
   line says which). A lost device now logs its reason, the GPU's last operations and any page fault, in both renderers.
@@ -99,7 +127,7 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   Wanted: 1, 2 and G going straight to the primary weapon, secondary and grenades, and one key that cycles all Cross-Com
   assets; the games' lists do not wrap, so both need the games' own state. The mouse does nothing in menus.
   B held and the d-pad scroll the weapons; a tap goes back to the last. There is no sprint.
-- GRAW 1 prompts still showing the pad: X, Y, triggers, BACK, in-text icons.
+- GRAW 1 prompts still showing the pad: triggers, BACK, in-text icons; X and Y in play if they differ from the menus'.
 - Native renderer: no occlusion queries (a fixed count is reported); Vulkan not brought over; system dialogs not tested.
 - **Field of view: done for both games** (games/*-campaign/src/camera.cpp, launcher slider 75 to 150 %, both checked in
   CPU runs at 130 %; GRAW 1: sub_8212B298 called from sub_82181F58 at 0x82181FEC, camera at view+592). GRAW 2 builds each view's projection in sub_82351AB8 with sub_8232F0D0 from the camera object at
@@ -145,7 +173,8 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   breakpoint (Dr0 on the host address of the guest float, set from a helper thread) gives the writing host address,
   which kPPCFuncMappings turns into the guest function. memcpy (sub_824B2BC0) shows up as a writer; hook it to get the
   source. Debug hooks die in pointer walks without VirtualQuery checks. Not committed; rebuild as needed.
-- Not tested: drone and squad feeds beyond the first mission, loading GRAW 1 saves, later missions, returning to the front end.
+- Not tested: drone and squad feeds beyond the first mission, later missions. GRAW 1 loads its saves; returning
+  to the front end hangs (#74).
 
 ## Findings worth keeping
 
@@ -158,10 +187,11 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 - `app.cache_root` is empty by default, which keeps no shader cache.
 - `patches/rexglue-0.11.0-freed-page-resolve.patch` (graw360 issue #1) fixed GRAW 1's HUD noise.
 - A driver module must call `rexglue_link_host_allocator`, or the program dies with heap corruption.
-- Translate before CMake configures, or the sources are left out. A build caches the SDK's path: `tools/build.ps1` sets it.
+- Translate before CMake configures, or the sources are left out. A build caches the SDK's path: `cargo xtask build` sets it.
 - Buttons, GRAW 2 from its control screen: LT aim, RT fire, LB engagement mode, RB camera side and command view, BACK map,
   left stick press stance, right stick press scope, d-pad left/right speaker, up/down orders, A reload and fire mode, B weapons,
-  X vision, Y action. GRAW 1: A, B (a tap swaps weapons) and Y the same by a review; the rest not checked.
+  X vision, Y action. GRAW 1 the same by its Options > Controller screen (configuration A), except RB is listed only
+  as camera side; a tap of B swaps weapons.
 - The haze pass mixes the picture, by 1 / depth / 1000, with a blurred 256x200 copy and a displaced copy. The displacement is
   worked out on a 32x16 grid with a frequency that grows with time, so that it is noise there.
 - GRAW 2's shadow atlas is 1024x1024 `k_16_16` with three mip levels, each a resolve with exponent bias -5. Its shaders' c104 and
@@ -176,23 +206,26 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   shared with `cargo xtask extract` and lists the same files for both discs and updates), or
   uses a folder already extracted. Before starting a game it checks the SHA-1 of the executables and updates the port is
   made from. Writes `grawbox-keys.txt` and passes the settings as arguments. Layout: `programs/<game>/` (the port), `games/<game>/{game,user,cache}`, `settings.toml`.
-- In CPU runs: the window, the tabs and Play (GRAW 2 started at 1440p with the launcher's keys). Not yet: importing through the
-  window, key capture, a real GPU. How players get the programs is not settled.
+- Real GPU (2026-12-01, clicks and keys sent by the test): the window and tabs draw, key capture and Defaults work,
+  Choose a file imports GRAW 1's disc image and title update, and PLAY passes the SHA-1 check and starts the game
+  (update applied). Not yet: drag and drop, GRAW 2's import, Saves, Report a problem. How players get the programs is
+  not settled.
 
 ## Toolchain and tests
 
 - Portable in the ignored `.tools/`: SDK 0.11.0, LLVM 22.1.8 (22 or newer is required), CMake 3.31.8, Ninja 1.13.1. Visual
   Studio 2026 C++ tools (full or Build Tools), Windows SDK 26100, and Rust for the launcher and the tools (`cargo xtask`:
-  `check-commit`, `extract`, `fetch-fonts`, `fetch-native`, `match-functions`; no Python).
+  `build`, `check-commit`, `extract`, `fetch-fonts`, `fetch-native`, `live`, `make-recipes`, `match-functions`,
+  `package-test`, `release`, `snapshot`; no Python or PowerShell).
 - New clone: create `.git/private-words` (names, host names) and `.git/blocked-attribution` (attribution phrases), one
   entry per line, then `cargo xtask check-commit --install` for the hooks. Both files are untracked and required.
-- `tools/build.ps1 -Game graw1|graw2`; `tools/live.ps1` runs a build step by step with presses and captures
-  (`tools/smoke.ps1`, timed pad scripts for CPU runs, is kept for old runs); `tools/package_test.ps1` makes a private
-  test folder, `tools/snapshot.ps1` one from main. Saves make runs start near gameplay (GRAW 1 helicopter, GRAW 2
-  training).
+- `cargo xtask build graw1|graw2`; `cargo xtask live` runs a build step by step with presses and captures;
+  `cargo xtask package-test` makes a private test folder, `cargo xtask snapshot` one from main. Saves make runs
+  start near gameplay (GRAW 1 helicopter, GRAW 2 training).
 - `GRAWBOX_NATIVE_PROMPT_DUMP=<folder>` writes small textures, to find button prompts.
 
 ## Next
 
-A playtest with the stall sampler and threads lines (#34); the vertex shader rebuild for full recipes (#1); the
+Player tests of #55, #61, #65 and #73; what the occlusion query boxes feed (#7); the owner's call on #74. A playtest
+with the stall sampler and threads lines (#34); the vertex shader rebuild for full recipes (#1); the
 launcher's Report a problem button on a real install (#31).

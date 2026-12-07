@@ -38,13 +38,13 @@
   Crate licenses checked; all permissive (self_cell taken under Apache-2.0). Windows only for now.
 - **2026-11-25, releases:** releases ship the built programs, as other recompiled ports do, with the launcher. Game files,
   assets, title updates and keys never ship; translated source is never committed. Owner's rule from the start.
-- **2026-11-30, tooling:** project tools move to `cargo xtask` (Rust, already needed for the launcher). Python is gone,
-  PowerShell follows (issue #67). The launcher, the disc and title update reader (`x360/`) and `xtask/` share one
+- **2026-11-30, tooling:** project tools move to `cargo xtask` (Rust, already needed for the launcher). Python and
+  PowerShell are gone (issue #67). The launcher, the disc and title update reader (`x360/`) and `xtask/` share one
   workspace.
 
 ## Releases are built locally
 
-Releases are built on the developer's machine with tools/release.ps1 and uploaded with gh (docs/RELEASING.md), not by
+Releases are built on the developer's machine with cargo xtask release and uploaded with gh (docs/RELEASING.md), not by
 CI: the programs are built from the owner's game files, which stay on that machine. CI builds and tests the launcher only.
 A private repository with the files for CI can replace this later.
 
@@ -63,4 +63,16 @@ translation variants and render state. Drawn shaders that the SDK patched when b
 fields) are stored as the disc entry's index and, per changed dword, the XOR with the player's copy: only the bits of
 the fields set at bind, never instruction words. Every rebuilt shader is checked against its recorded hash. Recipe
 files are kept out of the repository (`private/recipes/`); whether releases ship them is the owner's call, and
-`tools/release.ps1` includes them only when they are there.
+`cargo xtask release` includes them only when they are there.
+- **2026-12-01, agent playtests (#87):** test runs read what the game is doing from its memory (script states, the
+  player's position, the view), not from captures, and play by steps that end on a script state. Plans are written from
+  a completed run and replay without model calls; raw input recordings are not used. GRAW 1's campaign scripts are the
+  Yeti engine's, compiled in `Yeti.big`; the `.mis` scripts on the disc are the multiplayer program's.
+- **2026-12-04, project knowledge lives in the repo:** what is learnt about the games, the tests and how to play
+  them goes into tracked docs (`docs/AGENT-PLAYTESTS.md`, `tools/plans/`), never only into one agent's private
+  notes. People and agents from any provider must be able to pick the work up.
+- **2026-12-06, agent playtest steps wait on the game:** a step that acts waits on something read from the game
+  (a script state, a HUD node, the player or the view) rather than a fixed time, and fails saying what it read.
+  Captures only where nothing in memory has been found yet (the tactical map). `settle` steps remain where nothing
+  to wait on is known: nine in the training plan, 1 to 5 s each. Fallback blocks are tested by skipping the
+  first try (`--skip`), not trusted because they parse.

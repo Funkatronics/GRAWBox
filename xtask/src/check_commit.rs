@@ -15,20 +15,46 @@ Refuse commits that would publish game files, generated code, secrets or persona
 
 Private words (names, host names) go one per line in .git/private-words, and phrases a commit message must not carry
 (attribution lines) one per line in .git/blocked-attribution. Git never tracks either file; both must exist.
+Rust files must also be formatted as `cargo fmt` leaves them; use the latest stable rustfmt, as CI does.
 ";
 
 const MAX_BYTES: usize = 512 * 1024;
 const ALLOWED_SUFFIXES: &[&str] = &[
-    ".md", ".txt", ".ps1", ".sh", ".bat", ".toml", ".json", ".cmake", ".yml", ".yaml", ".cpp",
-    ".cc", ".c", ".h", ".hpp", ".inl", ".java", ".kt", ".kts", ".gradle", ".xml", ".hlsl", ".glsl",
-    ".rc", ".in", ".diff", ".patch", ".svg", ".properties", ".rs", ".lock",
+    ".md",
+    ".txt",
+    ".ps1",
+    ".sh",
+    ".bat",
+    ".toml",
+    ".json",
+    ".cmake",
+    ".yml",
+    ".yaml",
+    ".cpp",
+    ".cc",
+    ".c",
+    ".h",
+    ".hpp",
+    ".inl",
+    ".java",
+    ".kt",
+    ".kts",
+    ".gradle",
+    ".xml",
+    ".hlsl",
+    ".glsl",
+    ".rc",
+    ".in",
+    ".diff",
+    ".patch",
+    ".svg",
+    ".properties",
+    ".rs",
+    ".lock",
 ];
-const ALLOWED_NAMES: &[&str] =
-    &["LICENSE", "NOTICE", ".gitignore", ".gitattributes", "CMakeLists.txt"];
-const BLOCKED_PARTS: &[&str] = &[
-    "private", "generated", "assets", "game", "out", "build", ".tools", "captures", "title-updates",
-    "logs",
-];
+const ALLOWED_NAMES: &[&str] = &["LICENSE", "NOTICE", ".gitignore", ".gitattributes", "CMakeLists.txt"];
+const BLOCKED_PARTS: &[&str] =
+    &["private", "generated", "assets", "game", "out", "build", ".tools", "captures", "title-updates", "logs"];
 const BLOCKED_MAGIC: &[(&[u8], &str)] = &[
     (b"XEX1", "Xbox 360 executable"),
     (b"XEX2", "Xbox 360 executable"),
@@ -115,11 +141,7 @@ fn to_top(arguments: &[String]) -> Result<Vec<String>, String> {
 fn git_bytes(arguments: &[&str]) -> Result<Vec<u8>, String> {
     let output = Command::new("git").args(arguments).output().map_err(|e| format!("git: {e}"))?;
     if !output.status.success() {
-        return Err(format!(
-            "git {} failed: {}",
-            arguments.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        return Err(format!("git {} failed: {}", arguments.join(" "), String::from_utf8_lossy(&output.stderr).trim()));
     }
     Ok(output.stdout)
 }
@@ -140,12 +162,8 @@ fn local_list(name: &str, what: &str) -> Result<Vec<Vec<char>>, String> {
         return Err(format!("check_commit: .git/{name} is missing; add one {what} per line"));
     }
     let text = fs::read_to_string(&path).map_err(|e| format!("check_commit: {e}"))?;
-    let words: Vec<Vec<char>> = split_lines(&text)
-        .iter()
-        .map(|line| line.trim())
-        .filter(|line| !line.is_empty())
-        .map(lower)
-        .collect();
+    let words: Vec<Vec<char>> =
+        split_lines(&text).iter().map(|line| line.trim()).filter(|line| !line.is_empty()).map(lower).collect();
     if words.is_empty() {
         return Err(format!("check_commit: .git/{name} is empty"));
     }
@@ -174,11 +192,8 @@ fn check_text(text: &str, words: &[Vec<char>], place: &str, problems: &mut Vec<S
 fn check_file(path: &str, data: &[u8], words: &[Vec<char>], problems: &mut Vec<String>) {
     let parts: Vec<&str> = path.split('/').collect();
     let (name, folders) = parts.split_last().unwrap();
-    let mut blocked: Vec<&str> = BLOCKED_PARTS
-        .iter()
-        .copied()
-        .filter(|b| folders.iter().any(|part| part.to_lowercase() == *b))
-        .collect();
+    let mut blocked: Vec<&str> =
+        BLOCKED_PARTS.iter().copied().filter(|b| folders.iter().any(|part| part.to_lowercase() == *b)).collect();
     blocked.sort();
     if let Some(first) = blocked.first() {
         problems.push(format!("{path}: folder '{first}' must not be committed"));
@@ -221,6 +236,15 @@ fn check_files(everything: bool) -> Result<Vec<String>, String> {
         }
         git(&["diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z"])?
     };
+    // The staged rustfmt.toml, copied out so rustfmt can read it. Older branches have none and were never formatted.
+    let rustfmt_config = if git(&["ls-files", "--", "rustfmt.toml"])?.trim().is_empty() {
+        None
+    } else {
+        let config = git_bytes(&["show", ":rustfmt.toml"])?;
+        let path = std::env::temp_dir().join(format!("grawbox-check-commit-{}.toml", std::process::id()));
+        fs::write(&path, config).map_err(|e| format!("{}: {e}", path.display()))?;
+        Some(TempFile(path))
+    };
     for path in names.split('\0').filter(|p| !p.is_empty()) {
         let listing = git(&["ls-files", "-s", "--", path])?;
         let mode = listing.split(' ').next().unwrap_or("");
@@ -230,8 +254,87 @@ fn check_files(everything: bool) -> Result<Vec<String>, String> {
         }
         let data = git_bytes(&["show", &format!(":{path}")])?;
         check_file(path, &data, &words, &mut problems);
+        if let (true, Some(config)) = (path.ends_with(".rs"), &rustfmt_config) {
+            match edition(path).and_then(|edition| formatted(&data, &edition, &config.0)) {
+                Ok(formatted) if formatted != data => problems.push(format!("{path}: not formatted; run cargo fmt")),
+                Ok(_) => {}
+                Err(error) => problems.push(format!("{path}: {error}")),
+            }
+        }
     }
     Ok(problems)
+}
+
+/// A file removed when it goes out of scope, early returns included.
+struct TempFile(PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// The staged copy as rustfmt would write it, so unstaged edits neither hide nor cause a problem. The local rustfmt
+/// should be the latest stable one, which CI uses.
+fn formatted(data: &[u8], edition: &str, config: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new("rustfmt")
+        .args(["--edition", edition, "--emit", "stdout", "--config-path"])
+        .arg(config)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("rustfmt: {e} (rustup component add rustfmt)"))?;
+    // rustfmt reads all of its input before writing, so this cannot fill both pipes at once. A rustfmt that stops
+    // early closes its input; its own message then says more than the failed write.
+    let written = child.stdin.take().unwrap().write_all(data);
+    let output = child.wait_with_output().map_err(|e| format!("rustfmt: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("rustfmt failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    written.map_err(|e| format!("rustfmt: {e}"))?;
+    Ok(output.stdout)
+}
+
+/// The edition `cargo fmt` uses for `path`: from the staged Cargo.toml nearest above it (the workspace's when that
+/// says `edition.workspace = true`), or 2015, Cargo's default, where none names one.
+fn edition(path: &str) -> Result<String, String> {
+    let mut folder = path;
+    while let Some(at) = folder.rfind('/').or((!folder.is_empty()).then_some(0)) {
+        folder = &folder[..at];
+        let manifest_path = if folder.is_empty() { "Cargo.toml".to_string() } else { format!("{folder}/Cargo.toml") };
+        if git(&["ls-files", "--", &manifest_path])?.trim().is_empty() {
+            continue;
+        }
+        let manifest = git(&["show", &format!(":{manifest_path}")])?;
+        return match manifest_value(&manifest, "edition") {
+            Some(edition) => Ok(edition),
+            None if manifest_value(&manifest, "edition.workspace").as_deref() == Some("true") => {
+                manifest_value(&git(&["show", ":Cargo.toml"])?, "edition")
+                    .ok_or_else(|| "Cargo.toml: workspace names no edition".to_string())
+            }
+            None => Ok("2015".into()),
+        };
+    }
+    Ok("2015".into())
+}
+
+/// The value of the first `key = value` line in a manifest, without quotes or a trailing comment. The project's
+/// manifests keep `edition` on a line of its own, so no TOML parser is needed.
+fn manifest_value(manifest: &str, key: &str) -> Option<String> {
+    split_lines(manifest).into_iter().find_map(|line| {
+        let (name, value) = line.split_once('=')?;
+        if name.trim() != key {
+            return None;
+        }
+        let value = value.trim();
+        Some(match value.strip_prefix('"') {
+            Some(quoted) => quoted.split('"').next().unwrap_or_default().to_string(),
+            None => value.split('#').next().unwrap_or_default().trim().to_string(),
+        })
+    })
 }
 
 fn check_message(path: &Path) -> Result<Vec<String>, String> {
@@ -420,9 +523,7 @@ fn email(line: &[char]) -> bool {
         }
         let label = run(line, at + 1, |c| c.is_ascii_alphanumeric() || c == '-');
         let dot = at + 1 + label;
-        label > 0
-            && line.get(dot) == Some(&'.')
-            && run(line, dot + 1, |c| c.is_ascii_alphabetic() || c == '.') >= 2
+        label > 0 && line.get(dot) == Some(&'.') && run(line, dot + 1, |c| c.is_ascii_alphabetic() || c == '.') >= 2
     })
 }
 
@@ -436,8 +537,8 @@ fn github_token(line: &[char]) -> bool {
             && line.get(at + 2).is_some_and(|c| "pousr".contains(*c))
             && line.get(at + 3) == Some(&'_')
             && run(line, at + 4, |c| c.is_ascii_alphanumeric()) >= 20;
-        let long = is_at(line, at, "github_pat_")
-            && run(line, at + 11, |c| c.is_ascii_alphanumeric() || c == '_') >= 20;
+        let long =
+            is_at(line, at, "github_pat_") && run(line, at + 11, |c| c.is_ascii_alphanumeric() || c == '_') >= 20;
         short || long
     })
 }
@@ -530,6 +631,15 @@ mod tests {
             assert!(found(text).is_empty(), "{text}: {:?}", found(text));
         }
         assert!(found(&"0x00, ".repeat(63)).is_empty());
+    }
+
+    #[test]
+    fn manifest_values() {
+        let manifest = "[package]\nname = \"x\"\nedition = \"2021\" # comment\n";
+        assert_eq!(manifest_value(manifest, "edition").as_deref(), Some("2021"));
+        assert_eq!(manifest_value("edition.workspace = true # x\n", "edition.workspace").as_deref(), Some("true"));
+        assert_eq!(manifest_value("edition.workspace = true\n", "edition"), None);
+        assert_eq!(manifest_value("[workspace]\nmembers = []\n", "edition"), None);
     }
 
     #[test]

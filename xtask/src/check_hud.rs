@@ -108,7 +108,11 @@ fn expected(group: &Box4, k: f64) -> i64 {
         return 0;
     }
     let side = round(640.0 / k - 640.0);
-    if middle < 640.0 { -side } else { side }
+    if middle < 640.0 {
+        -side
+    } else {
+        side
+    }
 }
 
 fn sorted(set: &HashSet<i64>) -> Vec<i64> {
@@ -205,8 +209,7 @@ fn report(frames: &BTreeMap<i64, Vec<Quad>>, aspect: f64) -> String {
             }
         }
         // Containment: a small quad inside a bigger, unstretched one moves with it.
-        let boxes: Vec<(Box4, f64)> =
-            quads.iter().filter(|q| !q.stretched).map(|q| (q.bounds, q.shift)).collect();
+        let boxes: Vec<(Box4, f64)> = quads.iter().filter(|q| !q.stretched).map(|q| (q.bounds, q.shift)).collect();
         for (inner, si) in &boxes {
             for (outer, so) in &boxes {
                 if outer == inner {

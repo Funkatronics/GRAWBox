@@ -102,9 +102,8 @@ fn load(folder: &str) -> Result<Program, String> {
         for entry in entries.flatten() {
             let file = entry.file_name().to_string_lossy().into_owned();
             let lowered = file.to_lowercase();
-            let matches = !file.starts_with('.')
-                && lowered.ends_with(".cpp")
-                && lowered[..lowered.len() - 4].contains("recomp");
+            let matches =
+                !file.starts_with('.') && lowered.ends_with(".cpp") && lowered[..lowered.len() - 4].contains("recomp");
             if matches && entry.file_type().is_ok_and(|t| t.is_file()) {
                 paths.push(format!("{folder}/{file}"));
             }

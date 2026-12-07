@@ -1,0 +1,228 @@
+# GRAW 1 training from its start to objective 6's heal instructions. See docs/AGENT-PLAYTESTS.md
+# for how to run it and what is known to be wrong with it.
+# Starts at training's start, the HUD intel message on screen.
+# Positions x y [radius], headings and pitches in degrees as `live look` prints them (pitches
+# converted when the reading was fixed: the old one was about the true pitch times cos(heading)).
+
+wait                                      until HUD_intel_objective 120
+goto -68.6 10.25 0.3                      until Cover_Sequence_1 40
+goto -76 12.5 0.6
+goto -82.7 10.5 0.6                       until Trigger_Obj1_Cover1_Enter 30
+# The block's west face: cover mid-face (near its ends cover doesn't snap). A look at the box first, from
+# cover; then lean-toward switches side with RB until the player faces north (the tutorial asks for
+# RB here too), holds the stick to the north edge and on into the peek ("lean over sideways"),
+# which enters CoverSequence1_Aim. Then LT leans out and aims, a small correction aimed, and the shots.
+goto -81.5 7.5 0.3
+turn 0
+take-cover                                until CoverSequence1_SwitchSide 10
+turn 10.3 -5.6                            # look at the white box on the north side, 15.9 m
+lean-toward -63.7 12.3                    until CoverSequence1_Aim 20
+press trigger 1 0 hold 4                  until CoverSequence1_HitProps 8  # aim: lean out
+aim 10.3 -5.6                             # aimed, the small correction the lean needs (hit from the edge at y 9.59)
+fire 3                                    until CoverSequence1_ExitCover 10
+cover-exit                                until Cover_Sequence_1_completed 12
+wait                                      until ReloadRoFSequence 40
+press A hold 0.15                         until ReloadRoFSequence_RoF 12
+press A hold 1.5                          until Cover_Sequence_2_Start 20
+press stick 0 -1 0 0 hold 0.8             # step back off the block
+goto -80 12.5 0.7
+goto -74 12.5 0.7
+goto -70 11 0.7
+goto -64 9 0.6
+goto -61 10.4 0.6                         until Trigger_Obj1_Cover2_Enter 40
+turn -1 -1.4                              # look at the marked crate first, then peek and zoom
+press stick 0 1 0 0 hold 15               until CoverSequence2_Scope 12   # one push, peek then scope up: split in two, the steps raced (no scope, or the scope already up)
+press RS hold 0.2                         until CoverSequence2_Breath 10
+# The marked crate, about 48.7 m, through the sights. No separate aim: fire aims before each round, and an aim step failed 0.4 degrees off with the crosshair on the crate.
+fire 8 at -13.6 9.1 0.6                   until CoverSequence2_ExitCover 60   # the marked crate, about 46 m: aimed at its place from wherever the lean puts the camera (fixed angles passed over it in two runs); re-aimed and steadied before each 3 rounds, recoil throws the scope off
+cover-exit                                until Obj1_completed 30
+
+# Objective 2: climb, then ambush the enemy from cover.
+repeat 1 Y hold 0.2                       until ClimbSequence_completed 30  # Y over the low wall, once the HUD offers Climb (after the pilot's message)
+watch Spawn_Enemy_after_timer             # a timer from the cover zone: entered while the steps to the cover run
+goto -53.5 9.2 0.5
+goto -51.5 8.5 0.5
+goto -48.2 7.9 0.4
+goto -39.3 6.9 0.15                       until Trigger_Obj2_Cover3_Enter 20  # a zone west of the U.S. Army block (west face x -37.4, y 5.3 to 8.4); mid-face for cover
+turn 0
+take-cover
+wait                                      until Spawn_Enemy_after_timer 30
+watch Obj2_completed                      # entered once both are down, while the shots go on
+watch Obj3_ObjDisplay                     # comes as little as 0.4 s after Obj2_completed
+turn 4.7 -1                               # look at the enemies first, then peek
+lean-toward -8.5 10.95                    # the side the enemy comes to (north edge); fails if not in cover
+fire-at -8.1 11.2 16                      upto Enemy_O2_1_killed 50  # two enemies here, at about (-8.5, 11.1) and (-8.3, 7.8), both alive; fire-at moves to the next once one is down
+# At times the lean drops and the shots go into the block (the view behind it,
+# 5 of 50 rounds gone). Then out of cover, in again, lean and fire once more.
+cover-exit                                unless Enemy_O2_1_killed
+settle 1                                  unless Enemy_O2_1_killed
+goto -39.3 6.9 0.15                       unless Enemy_O2_1_killed
+turn 0                                    unless Enemy_O2_1_killed
+take-cover                                unless Enemy_O2_1_killed
+turn 4.7 -1                               unless Enemy_O2_1_killed
+lean-toward -8.5 10.95                    unless Enemy_O2_1_killed
+fire-at -8.1 11.2 40                      unless Enemy_O2_1_killed until Enemy_O2_1_killed 90
+wait                                      until Obj2_completed 30
+
+# Objective 3: the tactical map, smoke grenades at the ammo box, the Bradley. Route from a person's
+# recorded play.
+wait                                      until Obj3_ObjDisplay 30
+settle 3                                  # the prompt comes up after the objective display
+press BACK hold 0.2                       until Tuto_Obj_3..BACK_pressed. 10   # open the tactical map
+wait                                      until Timer_BACK_pressed 10          # the tutorial keeps the map open until then
+press BACK hold 0.2                       until BACK_pressed_secondTime 10     # close it
+cover-exit                                # out of cover at the block
+settle 1
+goto -38.6 9.4 0.4                        # back off the block, north of it
+goto -33.8 9.2 0.6                        # past its north end
+goto -25.5 7.9 0.7
+goto -13.5 6.0 0.7
+goto -8 8 0.7
+goto -5.2 13 0.7
+goto -4.9 25 0.7
+goto -5.2 38 0.7
+goto -4.3 55 0.7                          # Trigger_Stance (a zone near y 40) fires on this step or the one before
+goto -2.3 61 0.7                          until Trigger_ammobox_Enter 20
+goto -0.4 66.4 0.5                        # at the ammo box
+turn 14                                   # face the box: the HUD offers Fill ammo
+press Y hold 0.2                          until Grenade_Sequence_SelectGrenades 10
+# The "Hold B" line comes up about 20 s later and no state enters with it; B before it does
+# nothing. Then the weapon list (hold B), the grenades one below the rifle; then the grenade list
+# (hold A), the smoke grenades one above the frags. Each checked by the HUD's weapon label.
+prompt then\sselect\sthe\sgrenades 60
+choose B DOWN gren                        until Grenade_Sequence_SmokeGrenades 30
+prompt select\sthe\ssmoke 20
+choose A UP smoke                         until Grenade_Sequence_ThrowGrenade 30
+prompt to\sthrow\sa\sgrenade 20
+turn -65 11.8                            # the smoke must hide the Bradley on the way to the garage (not yet checked that it lands there)
+press trigger 0 1 hold 1                  until Grenade_Sequence_Completed 15      # throw
+goto 2.2 59.1 0.8
+goto 9.8 49.4 0.8
+goto 16.4 39.1 0.8
+goto 20.1 27.3 0.8
+goto 23.0 15.2 0.8                        until Trigger_Smoke_after_grenade_Enter 30
+goto 24.2 4.4 0.8
+goto 24.8 -1.7 0.8
+goto 24.6 -7.7 0.8                        # up the ramp
+goto 25.4 -16.2 0.8
+goto 30.3 -19.0 0.8
+goto 35.3 -17.3 0.8
+goto 37.0 -11.6 0.8
+goto 38.4 -5.6 0.8
+goto 41.3 -1.6 0.8                        # on the raised area (height about 10.5)
+goto 47.0 -3.4 0.8
+goto 51.5 -5.0 0.8                         # short of the Bradley trigger: stopped at 52.73 it went off a step early; stopped at 52.2 it did not
+goto 56.4 -5.4 0.5                        until Trigger_Bradley_Move 20  # the drop point: the kit menu opens
+watch Trigger_DropPoint_Exit              # entered as the menu closes, while kit-menu makes sure it is gone
+watch Obj_Upd_DropPoint                   # the pilot's message: it can come while the kit menu is still up (17 s once)
+kit-menu                                  # Weapons (the Zeus MPAR is selected), Summary: A each, until the menu is gone
+goto 55.4 0.7 0.6                         until Trigger_DropPoint_Exit 20
+goto 55.2 3.9 0.6
+goto 52.8 4.0 0.7                         # the roof wall over the street (stops about 0.6 m short against it)
+wait                                      until Obj_Upd_DropPoint 20   # the pilot's radio message (it blocks the weapon switch); it outlasts this state
+# The pilot's video stays up past the state, and the weapon list doesn't always open under it
+# (switches through it took 6 rounds, 26 s, twice). switch-to checks each round on the HUD's weapon
+# label and tries again.
+switch-to zeus                            # from the grenades: hold B, UP (one place along the list) until the HUD shows the Zeus
+settle 3                                  # probed 2 s after B+UP the pitch sign came out wrong and the turn went to the ground; probed later it read right. Why is not proven: maybe the switch still going
+turn 139.5                                # heading first, then pitch
+# The Bradley, 38 m below at heading 138 from here: about (25.3, 28.4) (from the aim that hit it,
+# not read from memory). Two rockets kill it; stand still to fire.
+turn 139.5 -13.8                          # the reading as `live look` gives it on the Bradley (10.0, locked on at 100%, 38.6 m); unaimed: aimed, the view went to the ground
+# A rocket each: the aim up, the target in the sights and come still (the Bradley stopped), the
+# round gone, the reload, each read from the game.
+# Two have killed it (objective 3 came about 5 s after the second).
+rocket                                    upto Obj3_completed 20
+rocket                                    unless Obj3_completed upto Obj3_completed 20
+# The Bradley keeps moving: when the rockets go it has been from the middle of the view to about
+# 50 px right of it (once both rockets missed). More, 2.5 degrees right.
+turn 137 -14.4                            unless Obj3_completed
+rocket                                    unless Obj3_completed upto Obj3_completed 20
+rocket                                    unless Obj3_completed until Obj3_completed 20
+
+# Objective 4: to the Ghost truck; its kit menus (Teammates, Weapons, Summary).
+watch Ghosttruck_stopped                  # it drives up and stops while the walk goes on
+goto 54.8 -2.7 0.8
+goto 55.8 -8.6 0.8
+goto 55.0 -14.4 0.8
+goto 53.9 -19.7 0.8
+goto 55.6 -24.8 0.8
+goto 61.0 -26.5 0.8
+goto 66.7 -27.1 0.8
+goto 70.8 -23.4 0.8
+goto 73.0 -17.9 0.8
+goto 73.5 -11.7 0.8
+goto 74.1 -5.5 0.8
+goto 76.0 0.2 0.8
+goto 76.4 6.4 0.8
+goto 76.6 12.5 0.8
+goto 75.7 18.5 0.8
+wait                                      until Ghosttruck_stopped 30
+goto 70.2 23.8 0.6
+turn -168                                 # the back of the truck
+walk 0 1 3                                until Enter_GT_Obj4 6   # walk into it, let go as it takes us in: standing next to it does nothing
+kit-menu                                  until Obj5_start 40   # Teammates, Weapons, Summary: A each, until the menu is gone
+
+# Objective 5: squad orders. Done by hand on 2026-12-02; the views here are from that run.
+# Designate = put the crosshair on the yellow square on the HUD (on the map: move the cursor onto it).
+settle 3
+turn -17.4
+settle 1
+turn -17.4 -4.5                           # the first square: at -21.1 -11.7 it was 45 px left, 122 up; at -18.7 -7.5, 16 left, 53 up (UP then sent the team short)
+# By hand, the view pushed up onto the square past Joe Ramirez: "Team destination" shows on it
+press UP hold 0.2                         until Trigger_TeamMates1 15  # fires when the squad arrives (the script's note)
+turn 30.7                                 # the second square (about 20 m)
+press UP hold 0.2                         until Trigger_Teammates2 30   # the squad walks there: 3.7 s twice, over 5 s and over 15 s once each
+wait                                      until Regroup_after_GhostTruck 15   # the regroup counts only from here (DOWN before it did nothing for the script)
+press DOWN hold 0.2                       until DOWN_pressed_Regroup 5
+wait                                      until Assault_Recon_Sequence 15
+press LB hold 0.2                         until LB_pressed_first_time 5     # Recon to Assault
+wait                                      until Assault_Recon_Sequence2 15
+press LB hold 0.2                         until LB_pressed_second_time 5    # back to Recon: the map order must be a goto in Recon (the script's note)
+press BACK hold 0.2                       until BACK_pressed_obj5 10        # the tactical map
+watch Exit_intel_map_requested            # "Press BACK to close the tactical map", once the squad is there
+settle 2
+# The map order: the map pans under a fixed cursor (left stick) until the destination square,
+# found on screen, sits 15 px right of the cursor and 2 below; then UP. Trigger_Teammates3 enters
+# when the squad has arrived there (the script's note). Ordered onto the square itself the squad
+# stops at the foot of the block it sits on and nothing enters; the order was taken with the
+# square 17.5 and 21.5 px right of the cursor, not at 22 and 22.5, nor right on it.
+shot map-open
+map-onto 15 2
+settle 5                                  # every order sent by hand about 15 s or more after BACK worked;
+settle 5                                  # from the plan about 9 s after, none did. Kept, but one run failed with it too
+# Not taken, the squad holds where it is ("Holding position", the label frame stays up). Tries
+# with the square 10 and then 19 px right of the cursor; screenshots for the next look.
+press UP hold 0.2                         upto Trigger_Teammates3 15
+shot order-1                              unless Trigger_Teammates3
+map-onto 10 2                             unless Trigger_Teammates3
+press UP hold 0.2                         unless Trigger_Teammates3 upto Trigger_Teammates3 15
+shot order-2                              unless Trigger_Teammates3
+map-onto 19 2                             unless Trigger_Teammates3
+press UP hold 0.2                         unless Trigger_Teammates3 until Trigger_Teammates3 50
+wait                                      until Exit_intel_map_requested 15
+press BACK hold 0.2                       until Obj6_Start 15
+
+# Objective 6: to the HUD position; the patrol spawns there (entered 0.5 m from
+# (60.5, 87.8); at (64.7, 63.4) it had not). The patrol, 3 men, came in at x -6 to -1, y 91 to 93.
+wait                                      until Reach_Cover_Position 20
+goto 64.7 63.4 0.8
+goto 60.5 87.8 0.8                        until Trigger_SpawnNMI 40
+turn 165                                  # where the patrol comes from: heading 159 to 169 from here (targets seen at (10.5, 107.5) and (-4.5, 100.3))
+wait                                      until Enemies_Spawn 15
+# The squad does the killing, as the tutorial asks (aim, UP): alone, 40 rounds went into the pallets
+# one hid behind. Ordered once, all were down in 16 s; once, one stayed
+# up 150 s with the squad holding by the pallets, and a second patrol comes
+# (NPCspawn_O6_1_patrol2). So rounds: an order, shots, again, the circles nearer the player (+x).
+watch Heal_instructions                   # entered soon after the last enemy is down, while the fight step finishes its lean
+order-at -3 92 35
+fire-at -3 92 10 35                       upto All_enemies_dead1 30
+order-at 10 100 45                        unless All_enemies_dead1
+fire-at 10 100 10 45                      unless All_enemies_dead1 upto All_enemies_dead1 30
+order-at 30 100 30                        unless All_enemies_dead1
+fire-at 30 100 10 30                      unless All_enemies_dead1 upto All_enemies_dead1 30
+order-at 10 100 45                        unless All_enemies_dead1
+fire-at 10 100 40 45                      unless All_enemies_dead1 until All_enemies_dead1 120
+# Then a teammate is wounded for the heal. The plan ends at the instructions: the heal is not done
+# yet (docs/AGENT-PLAYTESTS.md, problem 9).
+wait                                      until Heal_instructions 30   # "position yourself next to him and press Y"

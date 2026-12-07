@@ -99,19 +99,11 @@ impl Source {
     }
 
     /// Writes one file under `root`. `progress` gets the bytes written and returns false to stop.
-    pub fn write(
-        &mut self,
-        name: &str,
-        root: &Path,
-        progress: &mut dyn FnMut(u64) -> bool,
-    ) -> Result<()> {
+    pub fn write(&mut self, name: &str, root: &Path, progress: &mut dyn FnMut(u64) -> bool) -> Result<()> {
         let entry = *self.files().get(name).ok_or("no such file")?;
         let target = safe_target(root, name)?;
         fs::create_dir_all(target.parent().unwrap()).map_err(text)?;
-        let partial = target.with_file_name(format!(
-            "{}.partial",
-            target.file_name().unwrap().to_string_lossy()
-        ));
+        let partial = target.with_file_name(format!("{}.partial", target.file_name().unwrap().to_string_lossy()));
         let mut out = File::create(&partial).map_err(text)?;
         let mut emit = |data: &[u8]| -> Result<()> {
             out.write_all(data).map_err(text)?;
