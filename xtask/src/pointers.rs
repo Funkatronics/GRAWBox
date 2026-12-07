@@ -29,7 +29,8 @@ fn expression(chars: &[char], at: &mut usize, read: &dyn Fn(u32) -> Option<u32>)
         *at += 1;
         let n = term(chars, at, read)?;
         // Out of the 32-bit guest space is an error, not a wrapped (and unasked for) address.
-        value = if minus { value.checked_sub(n) } else { value.checked_add(n) }.ok_or("the address runs out of guest memory (below 0 or past 0xFFFFFFFF)")?;
+        value = if minus { value.checked_sub(n) } else { value.checked_add(n) }
+            .ok_or("the address runs out of guest memory (below 0 or past 0xFFFFFFFF)")?;
     }
     Ok(value)
 }
@@ -71,8 +72,12 @@ pub type Pass<'a> = dyn FnMut(&[u32]) -> HashMap<u32, Vec<Link>> + 'a;
 /// The holders of pointers to just before the targets, from one pass over all words:
 /// `each_word(f)` calls f(address, word) for every readable word. For each target, the words w
 /// with target - max_offset <= w <= target count, at most `per_target` of them.
-pub fn holders(targets: &[u32], max_offset: u32, per_target: usize,
-               each_word: &mut EachWord) -> HashMap<u32, Vec<Link>> {
+pub fn holders(
+    targets: &[u32],
+    max_offset: u32,
+    per_target: usize,
+    each_word: &mut EachWord,
+) -> HashMap<u32, Vec<Link>> {
     let mut sorted: Vec<u32> = targets.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
@@ -100,7 +105,8 @@ pub fn holders(targets: &[u32], max_offset: u32, per_target: usize,
             let others = list.iter().filter(|l| !(IMAGE.0..IMAGE.1).contains(&l.holder)).count();
             if others < per_target {
                 list.push(link);
-            } else if let Some(far) = list.iter_mut()
+            } else if let Some(far) = list
+                .iter_mut()
                 .filter(|l| !(IMAGE.0..IMAGE.1).contains(&l.holder))
                 .max_by_key(|l| l.offset)
                 .filter(|l| l.offset > link.offset)
@@ -201,7 +207,12 @@ mod tests {
     #[test]
     fn keeps_the_nearest_holders() {
         // Three far holders met first, the one at offset 0 last; room for 2: the nearest two kept.
-        let words = [(0x4000_0000, 0x5000_0000), (0x4000_0004, 0x5000_0010), (0x4000_0008, 0x5000_0020), (0x7000_0000, 0x5000_0100)];
+        let words = [
+            (0x4000_0000, 0x5000_0000),
+            (0x4000_0004, 0x5000_0010),
+            (0x4000_0008, 0x5000_0020),
+            (0x7000_0000, 0x5000_0100),
+        ];
         let found = holders(&[0x5000_0100], 0x400, 2, &mut |f| {
             for &(a, w) in &words {
                 f(a, w);

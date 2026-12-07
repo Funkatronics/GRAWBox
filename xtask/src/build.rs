@@ -182,8 +182,10 @@ pub fn build(options: &Options) -> Result<(), String> {
 
     let build = project.join("out").join("build");
     run(tool(&cmake.to_string_lossy())
-        .arg("-S").arg(&project)
-        .arg("-B").arg(&build)
+        .arg("-S")
+        .arg(&project)
+        .arg("-B")
+        .arg(&build)
         .args(["-G", "Ninja Multi-Config", &clang])
         .arg(format!("-DCMAKE_PREFIX_PATH={}", slashes(&sdk)))
         .arg(format!("-Drexglue_DIR={}", slashes(&sdk.join("lib").join("cmake").join("rexglue")))))?;
@@ -196,8 +198,10 @@ pub fn build(options: &Options) -> Result<(), String> {
             let native = root.join("native");
             let native_build = native.join("out").join("build");
             run(tool(&cmake.to_string_lossy())
-                .arg("-S").arg(&native)
-                .arg("-B").arg(&native_build)
+                .arg("-S")
+                .arg(&native)
+                .arg("-B")
+                .arg(&native_build)
                 .args(["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", &clang])
                 .arg(format!("-DGRAWBOX_THIRDPARTY={}/thirdparty", slashes(source))))?;
             run(tool(&cmake.to_string_lossy()).arg("--build").arg(&native_build))?;

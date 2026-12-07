@@ -10,9 +10,9 @@ mod match_functions;
 mod package;
 mod pattern;
 mod pointers;
-mod watch;
 mod recipes;
 mod release;
+mod watch;
 mod win;
 
 const USAGE: &str = "\

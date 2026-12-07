@@ -146,9 +146,11 @@ fn check_staged(stage: &Path) -> Result<(), String> {
         .filter(|p| {
             let name = name_of(p);
             let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-            name.starts_with("Yeti") || name.starts_with("AI_X360")
+            name.starts_with("Yeti")
+                || name.starts_with("AI_X360")
                 || (!["exe", "dll", "txt", "md"].contains(&ext.as_str())
-                    && name != "LICENSE" && name != "grawbox-recipes.bin")
+                    && name != "LICENSE"
+                    && name != "grawbox-recipes.bin")
         })
         .map(|p| p.display().to_string())
         .collect();
@@ -238,10 +240,13 @@ fn release(o: &Options) -> Result<(), String> {
             return Err("font download failed".into());
         }
         for verb in ["test", "build"] {
-            run(Command::new("cargo")
-                .current_dir(&root)
-                .env("CARGO_TARGET_DIR", &target)
-                .args([verb, "--release", "--locked", "-p", "grawbox-launcher"]))
+            run(Command::new("cargo").current_dir(&root).env("CARGO_TARGET_DIR", &target).args([
+                verb,
+                "--release",
+                "--locked",
+                "-p",
+                "grawbox-launcher",
+            ]))
             .map_err(|e| format!("launcher {verb} failed: {e}"))?;
         }
     }
@@ -325,13 +330,16 @@ fn release(o: &Options) -> Result<(), String> {
     let zip = out.join(format!("{name}.zip"));
     let system_root = std::env::var_os("SystemRoot").ok_or("SystemRoot is not set")?;
     run(Command::new(Path::new(&system_root).join("System32").join("tar.exe"))
-        .arg("-a").arg("-c").arg("-f").arg(&zip)
-        .arg("-C").arg(&out)
+        .arg("-a")
+        .arg("-c")
+        .arg("-f")
+        .arg(&zip)
+        .arg("-C")
+        .arg(&out)
         .arg("GRAWBox"))?;
     let bytes = fs::read(&zip).map_err(|e| format!("{}: {e}", zip.display()))?;
     let hash: String = fetch::sha256(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-    fs::write(out.join(format!("{name}.zip.sha256")), format!("{hash}  {name}.zip\r\n"))
-        .map_err(|e| e.to_string())?;
+    fs::write(out.join(format!("{name}.zip.sha256")), format!("{hash}  {name}.zip\r\n")).map_err(|e| e.to_string())?;
     step(&format!("{} ({} MB), sha256 {hash}", zip.display(), (bytes.len() + (1 << 19)) >> 20));
 
     // 6. Publish: tag the commit and upload the zip to a GitHub release.
@@ -383,8 +391,14 @@ mod tests {
         let p2 = dir.join("programs").join("graw2");
         fs::create_dir_all(&p1).unwrap();
         fs::create_dir_all(&p2).unwrap();
-        for f in [dir.join("GRAWBox.exe"), dir.join("LICENSE"), p1.join("graw1_campaign.exe"),
-                  p2.join("graw2_campaign.exe"), p1.join("grawbox-recipes.bin"), p1.join("a.dll")] {
+        for f in [
+            dir.join("GRAWBox.exe"),
+            dir.join("LICENSE"),
+            p1.join("graw1_campaign.exe"),
+            p2.join("graw2_campaign.exe"),
+            p1.join("grawbox-recipes.bin"),
+            p1.join("a.dll"),
+        ] {
             fs::write(f, b"x").unwrap();
         }
         assert!(check_staged(&dir).is_ok());

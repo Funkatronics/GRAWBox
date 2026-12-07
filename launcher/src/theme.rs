@@ -2,8 +2,7 @@
 //! selected), drawn here from shapes. None of the games' art is used.
 
 use eframe::egui::{
-    self, epaint::Mesh, Align2, Color32, FontId, Pos2, Rect, Response, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2,
+    self, epaint::Mesh, Align2, Color32, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
 };
 
 pub const TEAL: Color32 = Color32::from_rgb(78, 214, 200);
@@ -82,26 +81,29 @@ pub fn emblem(painter: &egui::Painter, centre: Pos2, r: f32) {
     painter.circle_stroke(centre, r, s);
     painter.circle_stroke(centre, r * 0.45, Stroke::new(1.5, TEAL));
     let long = r * 1.9;
-    painter.line_segment([centre - Vec2::new(long, 0.0), centre + Vec2::new(long, 0.0)], Stroke::new(1.0, alpha(TEAL, 150)));
-    painter.line_segment([centre - Vec2::new(0.0, long), centre + Vec2::new(0.0, long)], Stroke::new(1.0, alpha(TEAL, 150)));
+    painter.line_segment(
+        [centre - Vec2::new(long, 0.0), centre + Vec2::new(long, 0.0)],
+        Stroke::new(1.0, alpha(TEAL, 150)),
+    );
+    painter.line_segment(
+        [centre - Vec2::new(0.0, long), centre + Vec2::new(0.0, long)],
+        Stroke::new(1.0, alpha(TEAL, 150)),
+    );
 }
 
 /// The header band with the page's name.
 pub fn header(ui: &mut Ui, title: &str) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 64.0), Sense::hover());
     let p = ui.painter();
-    let band = Rect::from_min_max(Pos2::new(rect.left() + 34.0, rect.top() + 14.0), Pos2::new(rect.right(), rect.bottom() - 10.0));
+    let band = Rect::from_min_max(
+        Pos2::new(rect.left() + 34.0, rect.top() + 14.0),
+        Pos2::new(rect.right(), rect.bottom() - 10.0),
+    );
     gradient(p, band, alpha(TEAL, 70), alpha(TEAL, 18));
     p.line_segment([band.left_top(), band.right_top()], Stroke::new(1.0, alpha(TEAL, 160)));
     p.line_segment([band.left_bottom(), band.right_bottom()], Stroke::new(1.0, alpha(TEAL, 90)));
     emblem(p, Pos2::new(rect.left() + 30.0, rect.center().y + 2.0), 22.0);
-    p.text(
-        Pos2::new(rect.left() + 64.0, band.center().y),
-        Align2::LEFT_CENTER,
-        title,
-        heading(32.0),
-        TEXT,
-    );
+    p.text(Pos2::new(rect.left() + 64.0, band.center().y), Align2::LEFT_CENTER, title, heading(32.0), TEXT);
 }
 
 /// An item of the menu list: teal glass, or the orange-red bar with a white edge when selected.
@@ -118,7 +120,10 @@ pub fn menu_item(ui: &mut Ui, text: &str, selected: bool, width: f32) -> Respons
         let bar = rect.shrink2(Vec2::new(0.0, 3.0));
         gradient(p, bar, alpha(TEAL, if hover { 70 } else { 38 }), alpha(TEAL, 0));
         p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(3.0, bar.height())), 0.0, alpha(TEAL, 200));
-        p.line_segment([bar.left_bottom(), bar.right_bottom() - Vec2::new(bar.width() * 0.35, 0.0)], Stroke::new(1.0, alpha(TEAL, 90)));
+        p.line_segment(
+            [bar.left_bottom(), bar.right_bottom() - Vec2::new(bar.width() * 0.35, 0.0)],
+            Stroke::new(1.0, alpha(TEAL, 90)),
+        );
         p.text(bar.left_center() + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, text, heading(21.0), alpha(TEXT, 225));
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -143,7 +148,11 @@ pub fn panel(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     ];
     ui.painter().set(
         where_,
-        Shape::convex_polygon(points, Color32::from_rgba_unmultiplied(6, 28, 30, 205), Stroke::new(1.0, alpha(TEAL, 120))),
+        Shape::convex_polygon(
+            points,
+            Color32::from_rgba_unmultiplied(6, 28, 30, 205),
+            Stroke::new(1.0, alpha(TEAL, 120)),
+        ),
     );
     // Brackets on two corners.
     let s = Stroke::new(2.0, TEAL);
@@ -156,10 +165,17 @@ pub fn panel(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 
 /// The big action, like the games' selected item but standing on its own.
 pub fn action(ui: &mut Ui, text: &str, enabled: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(170.0, 48.0), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(170.0, 48.0), if enabled { Sense::click() } else { Sense::hover() });
     let p = ui.painter();
     let hot = enabled && response.hovered();
-    let fill = if !enabled { alpha(TEAL_DIM, 90) } else if hot { Color32::from_rgb(240, 110, 70) } else { SELECT };
+    let fill = if !enabled {
+        alpha(TEAL_DIM, 90)
+    } else if hot {
+        Color32::from_rgb(240, 110, 70)
+    } else {
+        SELECT
+    };
     let c = 10.0;
     let points = vec![
         rect.left_top() + Vec2::new(c, 0.0),
@@ -168,8 +184,18 @@ pub fn action(ui: &mut Ui, text: &str, enabled: bool) -> Response {
         rect.left_bottom(),
     ];
     p.add(Shape::convex_polygon(points, fill, Stroke::new(1.0, alpha(Color32::WHITE, if enabled { 160 } else { 40 }))));
-    p.text(rect.center(), Align2::CENTER_CENTER, text, heading(24.0), if enabled { Color32::WHITE } else { alpha(TEXT, 120) });
-    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        heading(24.0),
+        if enabled { Color32::WHITE } else { alpha(TEXT, 120) },
+    );
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 /// The bottom band with what the keys do.
@@ -183,7 +209,13 @@ pub fn footer(ui: &mut Ui, hints: &[(&str, &str)]) {
         let cap = Rect::from_center_size(Pos2::new(x + 13.0, rect.center().y), Vec2::new(26.0, 22.0));
         p.rect_stroke(cap, 5.0, Stroke::new(1.5, TEXT), StrokeKind::Inside);
         p.text(cap.center(), Align2::CENTER_CENTER, *key, FontId::proportional(12.0), TEXT);
-        let g = p.text(Pos2::new(cap.right() + 8.0, rect.center().y), Align2::LEFT_CENTER, *what, FontId::proportional(18.0), TEXT);
+        let g = p.text(
+            Pos2::new(cap.right() + 8.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            *what,
+            FontId::proportional(18.0),
+            TEXT,
+        );
         x = g.right() + 34.0;
     }
 }
@@ -196,8 +228,14 @@ pub fn heading(size: f32) -> FontId {
 /// Rajdhani (SIL Open Font License 1.1), fetched by `cargo xtask fetch-fonts` and embedded.
 fn fonts(ctx: &egui::Context) {
     let mut f = egui::FontDefinitions::default();
-    f.font_data.insert("rajdhani".into(), egui::FontData::from_static(include_bytes!("../fonts/Rajdhani-SemiBold.ttf")).into());
-    f.font_data.insert("rajdhani-bold".into(), egui::FontData::from_static(include_bytes!("../fonts/Rajdhani-Bold.ttf")).into());
+    f.font_data.insert(
+        "rajdhani".into(),
+        egui::FontData::from_static(include_bytes!("../fonts/Rajdhani-SemiBold.ttf")).into(),
+    );
+    f.font_data.insert(
+        "rajdhani-bold".into(),
+        egui::FontData::from_static(include_bytes!("../fonts/Rajdhani-Bold.ttf")).into(),
+    );
     f.families.get_mut(&egui::FontFamily::Proportional).unwrap().insert(0, "rajdhani".into());
     let mut bold = vec!["rajdhani-bold".to_string()];
     bold.extend(f.families[&egui::FontFamily::Proportional].iter().skip(1).cloned());

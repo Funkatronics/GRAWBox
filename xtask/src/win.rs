@@ -60,21 +60,38 @@ extern "system" {
     fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
     fn GetLocalTime(time: *mut SYSTEMTIME);
     fn OpenProcess(access: u32, inherit: i32, id: u32) -> HANDLE;
-    fn GetProcessTimes(h: HANDLE, created: *mut FILETIME, exited: *mut FILETIME, kernel: *mut FILETIME,
-                       user: *mut FILETIME) -> i32;
+    fn GetProcessTimes(
+        h: HANDLE,
+        created: *mut FILETIME,
+        exited: *mut FILETIME,
+        kernel: *mut FILETIME,
+        user: *mut FILETIME,
+    ) -> i32;
     fn GetExitCodeProcess(h: HANDLE, code: *mut u32) -> i32;
     fn TerminateProcess(h: HANDLE, code: u32) -> i32;
     fn CloseHandle(h: HANDLE) -> i32;
-    fn ReadProcessMemory(h: HANDLE, address: *const c_void, buffer: *mut c_void, size: usize,
-                         read: *mut usize) -> i32;
+    fn ReadProcessMemory(h: HANDLE, address: *const c_void, buffer: *mut c_void, size: usize, read: *mut usize) -> i32;
     fn VirtualQueryEx(h: HANDLE, address: *const c_void, info: *mut c_void, length: usize) -> usize;
-    fn WriteProcessMemory(h: HANDLE, address: *mut c_void, buffer: *const c_void, size: usize,
-                          written: *mut usize) -> i32;
+    fn WriteProcessMemory(
+        h: HANDLE,
+        address: *mut c_void,
+        buffer: *const c_void,
+        size: usize,
+        written: *mut usize,
+    ) -> i32;
     fn ResumeThread(h: HANDLE) -> u32;
-    fn CreateProcessW(application: *const u16, command_line: *mut u16, process_attributes: *const c_void,
-                      thread_attributes: *const c_void, inherit_handles: i32, flags: u32,
-                      environment: *const c_void, current_directory: *const u16,
-                      startup: *const STARTUPINFOW, info: *mut PROCESS_INFORMATION) -> i32;
+    fn CreateProcessW(
+        application: *const u16,
+        command_line: *mut u16,
+        process_attributes: *const c_void,
+        thread_attributes: *const c_void,
+        inherit_handles: i32,
+        flags: u32,
+        environment: *const c_void,
+        current_directory: *const u16,
+        startup: *const STARTUPINFOW,
+        info: *mut PROCESS_INFORMATION,
+    ) -> i32;
 }
 
 #[repr(C)]
@@ -146,9 +163,13 @@ pub fn quote_arg(arg: &str) -> String {
 /// process's environment. `before_run` gets the id while the game is still suspended. Returns the
 /// process id and the game, by the handle CreateProcessW gave (full access): nothing to open
 /// again, so nothing that can fail to.
-pub fn start_detached(exe: &std::path::Path, args: &[String], dir: &std::path::Path,
-                      env: &[(String, std::ffi::OsString)], before_run: impl FnOnce(u32))
-                      -> Result<(u32, Process), String> {
+pub fn start_detached(
+    exe: &std::path::Path,
+    args: &[String],
+    dir: &std::path::Path,
+    env: &[(String, std::ffi::OsString)],
+    before_run: impl FnOnce(u32),
+) -> Result<(u32, Process), String> {
     const CREATE_SUSPENDED: u32 = 0x4;
     const DETACHED_PROCESS: u32 = 0x8;
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
@@ -207,9 +228,18 @@ pub fn start_detached(exe: &std::path::Path, args: &[String], dir: &std::path::P
         thread_id: 0,
     };
     let ok = unsafe {
-        CreateProcessW(application.as_ptr(), line.as_mut_ptr(), std::ptr::null(), std::ptr::null(), 0,
-                       CREATE_SUSPENDED | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT,
-                       block.as_ptr().cast(), directory.as_ptr(), &startup, &mut info)
+        CreateProcessW(
+            application.as_ptr(),
+            line.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            0,
+            CREATE_SUSPENDED | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT,
+            block.as_ptr().cast(),
+            directory.as_ptr(),
+            &startup,
+            &mut info,
+        )
     };
     if ok == 0 {
         return Err(format!("{}: {}", exe.display(), std::io::Error::last_os_error()));
@@ -223,8 +253,10 @@ pub fn start_detached(exe: &std::path::Path, args: &[String], dir: &std::path::P
         // A game that never runs is no start: stopped, not left suspended.
         if !resumed {
             let stopped = game.kill();
-            return Err(format!("the game could not be resumed after its start ({})",
-                               if stopped { "it was stopped" } else { "it may still be there, suspended" }));
+            return Err(format!(
+                "the game could not be resumed after its start ({})",
+                if stopped { "it was stopped" } else { "it may still be there, suspended" }
+            ));
         }
     }
     Ok((info.process_id, game))
@@ -245,8 +277,14 @@ extern "system" {
 extern "system" {
     fn CreateCompatibleDC(dc: HDC) -> HDC;
     fn DeleteDC(dc: HDC) -> i32;
-    fn CreateDIBSection(dc: HDC, info: *const BITMAPINFO, usage: u32, bits: *mut *mut c_void, section: HANDLE,
-                        offset: u32) -> *mut c_void;
+    fn CreateDIBSection(
+        dc: HDC,
+        info: *const BITMAPINFO,
+        usage: u32,
+        bits: *mut *mut c_void,
+        section: HANDLE,
+        offset: u32,
+    ) -> *mut c_void;
     fn SelectObject(dc: HDC, object: *mut c_void) -> *mut c_void;
     fn DeleteObject(object: *mut c_void) -> i32;
 }
@@ -338,9 +376,8 @@ impl Process {
 
     pub fn write(&self, address: u64, data: &[u8]) -> bool {
         let mut done = 0;
-        let ok = unsafe {
-            WriteProcessMemory(self.0, address as *mut c_void, data.as_ptr().cast(), data.len(), &mut done)
-        };
+        let ok =
+            unsafe { WriteProcessMemory(self.0, address as *mut c_void, data.as_ptr().cast(), data.len(), &mut done) };
         ok != 0 && done == data.len()
     }
 
@@ -457,7 +494,11 @@ pub fn capture_frame(h: HWND, shape: (u32, u32)) -> Result<(u32, u32, Vec<u8>), 
     }
     let (sw, sh) = (shape.0 as u64, shape.1 as u64);
     let (w64, h64) = (w as u64, ht as u64);
-    let (fw, fh) = if w64 * sh > h64 * sw { (((h64 * sw + sh / 2) / sh) as u32, ht) } else { (w, ((w64 * sh + sw / 2) / sw) as u32) };
+    let (fw, fh) = if w64 * sh > h64 * sw {
+        (((h64 * sw + sh / 2) / sh) as u32, ht)
+    } else {
+        (w, ((w64 * sh + sw / 2) / sw) as u32)
+    };
     let (fw, fh) = (fw.clamp(1, w), fh.clamp(1, ht));
     if (fw, fh) == (w, ht) {
         return Ok((w, ht, rgb));

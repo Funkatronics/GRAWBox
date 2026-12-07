@@ -68,14 +68,14 @@ fn pass_on(event: &DebugEvent, armed: bool, attach_pending: &mut bool) -> bool {
     // and second chance). A trap flag of the game's read so is the lesser harm.
     // The attach's own breakpoint, not met before the watch ended: the first breakpoint exception
     // only (the debugger's); any after it is the game's.
-    let ours = (code == EXCEPTION_DEBUG_EVENT && event.u32_at(16) == EXCEPTION_SINGLE_STEP && armed
+    let ours = (code == EXCEPTION_DEBUG_EVENT
+        && event.u32_at(16) == EXCEPTION_SINGLE_STEP
+        && armed
         && !matches!(breakpoint_hit(event.u32_at(8)), Step::GameTrap))
-        || (code == EXCEPTION_DEBUG_EVENT && event.u32_at(16) == EXCEPTION_BREAKPOINT && std::mem::take(attach_pending));
-    let status = if code == EXCEPTION_DEBUG_EVENT && !ours {
-        DBG_EXCEPTION_NOT_HANDLED
-    } else {
-        DBG_CONTINUE
-    };
+        || (code == EXCEPTION_DEBUG_EVENT
+            && event.u32_at(16) == EXCEPTION_BREAKPOINT
+            && std::mem::take(attach_pending));
+    let status = if code == EXCEPTION_DEBUG_EVENT && !ours { DBG_EXCEPTION_NOT_HANDLED } else { DBG_CONTINUE };
     unsafe { ContinueDebugEvent(event.u32_at(4), event.u32_at(8), status) };
     code == EXIT_PROCESS_DEBUG_EVENT
 }
@@ -146,8 +146,15 @@ fn threads(process: u32) -> Option<Vec<u32>> {
         if snapshot.is_null() || snapshot as isize == -1 {
             return None;
         }
-        let mut entry = ThreadEntry { size: std::mem::size_of::<ThreadEntry>() as u32, usage: 0, thread_id: 0,
-                                      owner_process_id: 0, base_priority: 0, delta_priority: 0, flags: 0 };
+        let mut entry = ThreadEntry {
+            size: std::mem::size_of::<ThreadEntry>() as u32,
+            usage: 0,
+            thread_id: 0,
+            owner_process_id: 0,
+            base_priority: 0,
+            delta_priority: 0,
+            flags: 0,
+        };
         let mut more = Thread32First(snapshot, &mut entry) != 0;
         while more {
             if entry.owner_process_id == process {
@@ -204,9 +211,11 @@ pub fn views(guest: u64) -> Vec<u64> {
     }
     all.push(0x1_0000_0000 + physical);
     let mut seen = Vec::new();
-    all.retain(|a| !seen.contains(a) && {
-        seen.push(*a);
-        true
+    all.retain(|a| {
+        !seen.contains(a) && {
+            seen.push(*a);
+            true
+        }
     });
     all
 }
@@ -235,13 +244,19 @@ fn set_breakpoint(thread: u32, addresses: &[u64], length: u64) -> bool {
         context.0[CONTEXT_FLAGS..CONTEXT_FLAGS + 4].copy_from_slice(&CONTEXT_DEBUG_REGISTERS.to_le_bytes());
         let mut ok = GetThreadContext(h, &mut context) != 0;
         if ok {
-            let len_bits = match length { 1 => 0, 2 => 1, 8 => 2, _ => 3 };
+            let len_bits = match length {
+                1 => 0,
+                2 => 1,
+                8 => 2,
+                _ => 3,
+            };
             let mut dr7 = u64::from_le_bytes(context.0[DR7..DR7 + 8].try_into().unwrap_or_default());
             dr7 &= !(0xFF | 0xFFFF << 16); // breakpoints 0 to 3: enables, kinds and lengths
             for i in 0..4 {
                 let address = addresses.get(i).copied().unwrap_or(0);
                 if i < addresses.len() {
-                    dr7 |= 1 << (2 * i) | 0b01 << (16 + 4 * i) | len_bits << (18 + 4 * i); // local enable, on writes
+                    dr7 |= 1 << (2 * i) | 0b01 << (16 + 4 * i) | len_bits << (18 + 4 * i);
+                    // local enable, on writes
                 }
                 context.0[DR0 + 8 * i..DR0 + 8 * i + 8].copy_from_slice(&address.to_le_bytes());
             }
@@ -341,8 +356,13 @@ unsafe extern "system" fn on_ctrl(kind: u32) -> i32 {
 /// often, over at most `seconds` or `most` writes; the program's load address; and how many threads
 /// could not be armed and how many may still hold the breakpoint after the clean-up (armed or
 /// unreadable). The game is detached again before returning.
-pub fn writers(process: u32, host_addresses: &[u64], length: u64, seconds: u64, most: usize)
-               -> Result<(BTreeMap<u64, usize>, u64, usize, usize), String> {
+pub fn writers(
+    process: u32,
+    host_addresses: &[u64],
+    length: u64,
+    seconds: u64,
+    most: usize,
+) -> Result<(BTreeMap<u64, usize>, u64, usize, usize), String> {
     unsafe {
         // The handler first: a Ctrl+C or close from the attach on waits for the clean-up instead
         // of ending this process while the game would still be killed with it (kill-on-exit is on
@@ -464,7 +484,10 @@ pub fn writers(process: u32, host_addresses: &[u64], length: u64, seconds: u64, 
         let mut refused: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
         loop {
             let slice = Instant::now();
-            while !exited && slice.elapsed() < Duration::from_millis(50) && unsafe { WaitForDebugEvent(&mut event, 20) } != 0 {
+            while !exited
+                && slice.elapsed() < Duration::from_millis(50)
+                && unsafe { WaitForDebugEvent(&mut event, 20) } != 0
+            {
                 if pass_on(&event, armed, &mut attach_pending) {
                     exited = true;
                 }
@@ -494,8 +517,10 @@ pub fn writers(process: u32, host_addresses: &[u64], length: u64, seconds: u64, 
                 clear_since = Instant::now();
             }
             // Read again each time: a close can come while a clean-up is under way.
-            let (window, most) = if HURRY.load(std::sync::atomic::Ordering::SeqCst) { (300, 2500) } else { (500, 10_000) };
-            if clear_since.elapsed() >= Duration::from_millis(window) || began.elapsed() >= Duration::from_millis(most) {
+            let (window, most) =
+                if HURRY.load(std::sync::atomic::Ordering::SeqCst) { (300, 2500) } else { (500, 10_000) };
+            if clear_since.elapsed() >= Duration::from_millis(window) || began.elapsed() >= Duration::from_millis(most)
+            {
                 break;
             }
         }
@@ -543,7 +568,8 @@ pub fn function_table(image: &[u8], image_base: u64) -> BTreeMap<u64, u32> {
         let bytes = image.get(i..i + 16)?;
         Some((u64::from_le_bytes(bytes[..8].try_into().ok()?), u64::from_le_bytes(bytes[8..].try_into().ok()?)))
     };
-    let fits = |(guest, host): (u64, u64)| (0x8200_0000..0x9000_0000).contains(&guest) && (image_base..end).contains(&host);
+    let fits =
+        |(guest, host): (u64, u64)| (0x8200_0000..0x9000_0000).contains(&guest) && (image_base..end).contains(&host);
     let mut at = 0;
     while at + 16 * 64 <= image.len() {
         // A table start: 64 entries in a row that fit, the guest addresses rising (63 pairs).
@@ -624,10 +650,13 @@ mod tests {
         assert_eq!(table.len(), 70);
         assert_eq!(guest_function(&table, base + 0x1000 + 0x45, code_limit(&table)), Some((0x820C_0008, 5)));
         assert_eq!(guest_function(&table, base + 0x10, code_limit(&table)), None);
-        assert_eq!(guest_function(&table, base + 0x1000 + 0x40 * 69 + 0x3F, code_limit(&table)), Some((0x820C_0000 + 8 * 69, 0x3F)));
+        assert_eq!(
+            guest_function(&table, base + 0x1000 + 0x40 * 69 + 0x3F, code_limit(&table)),
+            Some((0x820C_0000 + 8 * 69, 0x3F))
+        );
         assert_eq!(guest_function(&table, 0x7FF8_0000_0000, code_limit(&table)), None); // a system DLL, far above
-        // An import: its host code is the SDK's, far past the generated code. The gap to it is not
-        // counted, so SDK code between them is outside.
+                                                                                        // An import: its host code is the SDK's, far past the generated code. The gap to it is not
+                                                                                        // counted, so SDK code between them is outside.
         let mut with_import = table.clone();
         with_import.insert(base + 0x3000, 0x820C_0000 + 8 * 35 + 4); // a thunk among the functions
         assert_eq!(code_limit(&with_import), 0x40);

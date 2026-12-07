@@ -102,10 +102,7 @@ pub fn pack(game: &Game, settings_file: &Path) -> io::Result<(PathBuf, Option<St
             }
         }
     }
-    zip.add(
-        "launcher.txt",
-        format!("GRAWBox launcher build: {BUILD}\nGame: {}\n", game.name).as_bytes(),
-    );
+    zip.add("launcher.txt", format!("GRAWBox launcher build: {BUILD}\nGame: {}\n", game.name).as_bytes());
     if let Ok(text) = fs::read_to_string(settings_file) {
         zip.add("settings.toml", scrub(&text).as_bytes());
     }
@@ -128,11 +125,7 @@ pub fn show(zip: &Path, game: &Game) -> bool {
     let _ = std::process::Command::new("explorer").arg(format!("/select,{}", zip.display())).spawn();
     let label = if game.id == "graw1" { "Advanced Warfighter (GRAW 1)" } else { "Advanced Warfighter 2 (GRAW 2)" };
     if !REPO.is_empty() {
-        let url = format!(
-            "{REPO}/issues/new?template=playtest.yml&game={}&version={}",
-            encode(label),
-            encode(BUILD)
-        );
+        let url = format!("{REPO}/issues/new?template=playtest.yml&game={}&version={}", encode(label), encode(BUILD));
         return std::process::Command::new("explorer").arg(url).spawn().is_ok();
     }
     false
@@ -154,7 +147,11 @@ fn files_under(dir: &Path) -> Vec<PathBuf> {
         if let Ok(entries) = fs::read_dir(&d) {
             for e in entries.flatten() {
                 let p = e.path();
-                if p.is_dir() { stack.push(p) } else { out.push(p) }
+                if p.is_dir() {
+                    stack.push(p)
+                } else {
+                    out.push(p)
+                }
             }
         }
     }
@@ -166,7 +163,16 @@ fn files_under(dir: &Path) -> Vec<PathBuf> {
 fn chrono_stamp() -> String {
     #[repr(C)]
     #[derive(Default)]
-    struct SystemTime { year: u16, month: u16, weekday: u16, day: u16, hour: u16, minute: u16, second: u16, ms: u16 }
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        weekday: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        ms: u16,
+    }
     #[link(name = "kernel32")]
     extern "system" {
         fn GetLocalTime(t: *mut SystemTime);
@@ -275,8 +281,7 @@ mod tests {
 
     #[test]
     fn whole_words_only() {
-        assert_eq!(replace("x/dev/y and dev, device", "dev", "<user>", true),
-                   "x/<user>/y and <user>, device");
+        assert_eq!(replace("x/dev/y and dev, device", "dev", "<user>", true), "x/<user>/y and <user>, device");
         assert_eq!(replace("devdev dev", "dev", "<user>", true), "devdev <user>");
     }
 

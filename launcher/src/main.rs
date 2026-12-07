@@ -194,12 +194,15 @@ impl App {
                     ui.vertical(|ui| {
                         ui.label(RichText::new("TOM CLANCY'S GHOST RECON").size(12.0).color(ACCENT));
                         ui.label(RichText::new(g.name.to_uppercase()).font(theme::heading(30.0)));
-                        ui.label(RichText::new(match ready {
-                            Ready::Yes => "Ready",
-                            Ready::NoProgram => "The port's program is missing from the programs folder",
-                            Ready::NoDisc => "Needs your disc image",
-                            Ready::NoUpdate => "Needs the title update",
-                        }).weak());
+                        ui.label(
+                            RichText::new(match ready {
+                                Ready::Yes => "Ready",
+                                Ready::NoProgram => "The port's program is missing from the programs folder",
+                                Ready::NoDisc => "Needs your disc image",
+                                Ready::NoUpdate => "Needs the title update",
+                            })
+                            .weak(),
+                        );
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let checking = self.checking.as_ref().is_some_and(|c| c.0 == i);
@@ -207,7 +210,13 @@ impl App {
                         let free = self.checking.is_none() && self.running.is_none() && self.import.is_none();
                         match ready {
                             Ready::Yes => {
-                                let text = if running { "RUNNING" } else if checking { "CHECKING" } else { "PLAY" };
+                                let text = if running {
+                                    "RUNNING"
+                                } else if checking {
+                                    "CHECKING"
+                                } else {
+                                    "PLAY"
+                                };
                                 if theme::action(ui, text, free).clicked() {
                                     self.play(i);
                                 }
@@ -218,14 +227,19 @@ impl App {
                                             let opened = report::show(&zip, g);
                                             let holds = match used {
                                                 Some(name) => format!("the F10 report from {name}"),
-                                                None => "the end of the log (no F10 report in the last 30 minutes)".into(),
+                                                None => {
+                                                    "the end of the log (no F10 report in the last 30 minutes)".into()
+                                                }
                                             };
                                             let next = if opened {
                                                 "Drag it into the issue form that just opened."
                                             } else {
                                                 "Open a new issue on the GRAWBox GitHub page and attach it."
                                             };
-                                            self.message = Some((true, format!("Report saved with {holds}: {}. {next}", zip.display())));
+                                            self.message = Some((
+                                                true,
+                                                format!("Report saved with {holds}: {}. {next}", zip.display()),
+                                            ));
                                         }
                                         Err(e) => self.error(format!("The report could not be made: {e}")),
                                     }
@@ -244,32 +258,53 @@ impl App {
         }
         ui.add_space(6.0);
         ui.label(RichText::new("F9 in a game switches between the native and the emulated renderer.").weak());
-        ui.label(RichText::new("Something wrong? Press F10 in the game right when it happens, then Report a problem here.").weak());
+        ui.label(
+            RichText::new("Something wrong? Press F10 in the game right when it happens, then Report a problem here.")
+                .weak(),
+        );
     }
 
     fn graphics_tab(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
         card(ui, |ui| {
             grid(ui, "picture", |ui| {
-                row(ui, "Renderer", "Native draws the games' own calls. Emulated is the older way, for comparison.", |ui| {
-                    choice(ui, &mut s.renderer, &[("native", "Native"), ("emulated", "Emulated")]);
-                });
+                row(
+                    ui,
+                    "Renderer",
+                    "Native draws the games' own calls. Emulated is the older way, for comparison.",
+                    |ui| {
+                        choice(ui, &mut s.renderer, &[("native", "Native"), ("emulated", "Emulated")]);
+                    },
+                );
                 row(ui, "Resolution", "How finely the games draw. It is scaled to your screen.", |ui| {
                     pick(ui, &mut s.scale, &[(1, "720p"), (2, "1440p"), (3, "4K")]);
                 });
-                row(ui, "Fullscreen", "", |ui| { ui.checkbox(&mut s.fullscreen, ""); });
-                row(ui, "VSync", "", |ui| { ui.checkbox(&mut s.vsync, ""); });
+                row(ui, "Fullscreen", "", |ui| {
+                    ui.checkbox(&mut s.fullscreen, "");
+                });
+                row(ui, "VSync", "", |ui| {
+                    ui.checkbox(&mut s.vsync, "");
+                });
                 row(ui, "Prepare shaders at start", "Native renderer. Builds the shaders the game is known to use before play starts, with a progress bar. The first start takes longest; later starts reuse the cache.", |ui| { ui.checkbox(&mut s.prepare_shaders, ""); });
                 row(ui, "Wait for new shaders", "Native renderer. On: the game waits briefly for shaders it hasn't built yet, so it can stutter the first time a new effect or area appears. Off: smoother, and new things can appear a moment late.", |ui| { ui.checkbox(&mut s.shader_wait, ""); });
                 row(ui, "Field of view", "How much of the world you see. 100 % is the game's own.", |ui| {
                     ui.add(egui::Slider::new(&mut s.field_of_view, 75..=150).step_by(5.0).suffix(" %"));
                 });
                 row(ui, "Aspect ratio", "Wider pictures for wide screens, with the native renderer.", |ui| {
-                    choice(ui, &mut s.aspect_ratio, &[("16:9", "16:9"), ("21:9", "21:9"), ("32:9", "32:9"), ("display", "Display")]);
+                    choice(
+                        ui,
+                        &mut s.aspect_ratio,
+                        &[("16:9", "16:9"), ("21:9", "21:9"), ("32:9", "32:9"), ("display", "Display")],
+                    );
                 });
-                row(ui, "HUD on wide screens", "Centered keeps menus and HUD 16:9 in the middle; stretched spreads them across.", |ui| {
-                    choice(ui, &mut s.hud_layout, &[("centered", "Centered 16:9"), ("stretched", "Stretched")]);
-                });
+                row(
+                    ui,
+                    "HUD on wide screens",
+                    "Centered keeps menus and HUD 16:9 in the middle; stretched spreads them across.",
+                    |ui| {
+                        choice(ui, &mut s.hud_layout, &[("centered", "Centered 16:9"), ("stretched", "Stretched")]);
+                    },
+                );
             });
         });
         let native = s.renderer == "native";
@@ -296,10 +331,18 @@ impl App {
                     });
                     if s.haze == "fixed" {
                         row(ui, "Haze motion", "", |ui| {
-                            pick(ui, &mut s.haze_variant, &[
-                                (1, "As the games"), (2, "As the games, slow"), (3, "Drift"), (4, "Drift, slow"),
-                                (5, "Drift, gentle"), (6, "Drift, faint"),
-                            ]);
+                            pick(
+                                ui,
+                                &mut s.haze_variant,
+                                &[
+                                    (1, "As the games"),
+                                    (2, "As the games, slow"),
+                                    (3, "Drift"),
+                                    (4, "Drift, slow"),
+                                    (5, "Drift, gentle"),
+                                    (6, "Drift, faint"),
+                                ],
+                            );
                         });
                     }
                 });
@@ -314,14 +357,22 @@ impl App {
         let s = &mut self.settings;
         card(ui, |ui| {
             grid(ui, "input", |ui| {
-                row(ui, "Keyboard and mouse", "A controller keeps working beside them.", |ui| { ui.checkbox(&mut s.keyboard, ""); });
+                row(ui, "Keyboard and mouse", "A controller keeps working beside them.", |ui| {
+                    ui.checkbox(&mut s.keyboard, "");
+                });
                 row(ui, "Button prompts", "", |ui| {
-                    choice(ui, &mut s.prompts, &[("auto", "Automatic"), ("keyboard", "Keys"), ("controller", "Controller")]);
+                    choice(
+                        ui,
+                        &mut s.prompts,
+                        &[("auto", "Automatic"), ("keyboard", "Keys"), ("controller", "Controller")],
+                    );
                 });
                 row(ui, "Mouse speed", "", |ui| {
                     ui.add(egui::Slider::new(&mut s.mouse_sensitivity, 0.1..=5.0).logarithmic(true));
                 });
-                row(ui, "Invert mouse", "", |ui| { ui.checkbox(&mut s.mouse_invert, ""); });
+                row(ui, "Invert mouse", "", |ui| {
+                    ui.checkbox(&mut s.mouse_invert, "");
+                });
             });
         });
         let mut begin = None;
@@ -333,7 +384,11 @@ impl App {
                         if ui.button("Defaults").clicked() {
                             s.keys = settings::default_keys();
                         }
-                        if ui.button("Classic").on_hover_text("The first key scheme, the same keys in both games").clicked() {
+                        if ui
+                            .button("Classic")
+                            .on_hover_text("The first key scheme, the same keys in both games")
+                            .clicked()
+                        {
                             s.keys = settings::classic_keys();
                         }
                     });
@@ -343,7 +398,11 @@ impl App {
                     for (name, label, _) in CONTROLS {
                         ui.label(label);
                         let waiting = self.capture.as_ref().is_some_and(|c| c.control == name);
-                        let text = if waiting { "Press a key".into() } else { s.keys.get(name).cloned().unwrap_or_default().replace(' ', ", ") };
+                        let text = if waiting {
+                            "Press a key".into()
+                        } else {
+                            s.keys.get(name).cloned().unwrap_or_default().replace(' ', ", ")
+                        };
                         let button = ui.add(egui::Button::new(text).min_size(egui::vec2(220.0, 0.0)));
                         if button.clicked() {
                             begin = Some(name);
@@ -396,14 +455,21 @@ impl App {
                             });
                         }
                     }
-                    if ui.add_enabled(!running, egui::Button::new("Import")).on_disabled_hover_text("Close the game first.").clicked() {
+                    if ui
+                        .add_enabled(!running, egui::Button::new("Import"))
+                        .on_disabled_hover_text("Close the game first.")
+                        .clicked()
+                    {
                         if let Some(from) = rfd::FileDialog::new().set_title("An exported save").pick_folder() {
                             self.last_saved[i] = None;
-                            self.message = Some(match saves::import(&user, g.title_id, g.name, &from, &g.backup_dir()) {
-                                Ok(Some(b)) => (true, format!("Imported. The previous saves are in {}", b.display())),
-                                Ok(None) => (true, "Imported.".into()),
-                                Err(e) => (false, e),
-                            });
+                            self.message =
+                                Some(match saves::import(&user, g.title_id, g.name, &from, &g.backup_dir()) {
+                                    Ok(Some(b)) => {
+                                        (true, format!("Imported. The previous saves are in {}", b.display()))
+                                    }
+                                    Ok(None) => (true, "Imported.".into()),
+                                    Err(e) => (false, e),
+                                });
                         }
                     }
                 });
@@ -469,11 +535,20 @@ impl eframe::App for App {
         let time = ctx.input(|i| i.time);
         theme::background(ui.painter(), ui.max_rect(), time);
         ctx.request_repaint_after(Duration::from_millis(50));
-        let titles = [(Tab::Play, "Campaign"), (Tab::Graphics, "Graphics"), (Tab::Controls, "Controls"), (Tab::Files, "Game files"), (Tab::Saves, "Saves")];
+        let titles = [
+            (Tab::Play, "Campaign"),
+            (Tab::Graphics, "Graphics"),
+            (Tab::Controls, "Controls"),
+            (Tab::Files, "Game files"),
+            (Tab::Saves, "Saves"),
+        ];
         let title = titles.iter().find(|t| t.0 == self.tab).map_or("", |t| t.1);
-        egui::Panel::top("head").show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { left: 18, right: 0, top: 10, bottom: 0 })).show(ui, |ui| {
-            theme::header(ui, title);
-        });
+        egui::Panel::top("head")
+            .show_separator_line(false)
+            .frame(egui::Frame::new().inner_margin(egui::Margin { left: 18, right: 0, top: 10, bottom: 0 }))
+            .show(ui, |ui| {
+                theme::header(ui, title);
+            });
         egui::Panel::bottom("foot").show_separator_line(false).frame(egui::Frame::new()).show(ui, |ui| {
             if let Some((good, text)) = self.message.clone() {
                 egui::Frame::new().inner_margin(egui::Margin::symmetric(24, 8)).show(ui, |ui| {
@@ -488,31 +563,38 @@ impl eframe::App for App {
             }
             theme::footer(ui, &[("F9", "Switch renderer in game"), ("ESC", "Pause in game")]);
         });
-        egui::Panel::left("menu").show_separator_line(false).resizable(false).exact_size(230.0).frame(egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 10, top: 26, bottom: 0 })).show(ui, |ui| {
-            for (tab, name) in titles {
-                if theme::menu_item(ui, name, self.tab == tab, 194.0).clicked() {
-                    self.tab = tab;
+        egui::Panel::left("menu")
+            .show_separator_line(false)
+            .resizable(false)
+            .exact_size(230.0)
+            .frame(egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 10, top: 26, bottom: 0 }))
+            .show(ui, |ui| {
+                for (tab, name) in titles {
+                    if theme::menu_item(ui, name, self.tab == tab, 194.0).clicked() {
+                        self.tab = tab;
+                    }
+                    ui.add_space(4.0);
                 }
-                ui.add_space(4.0);
-            }
-            ui.add_space(18.0);
-            ui.label(RichText::new("GRAWBox").size(13.0).color(theme::TEAL_DIM));
-            ui.label(RichText::new(report::BUILD).size(11.0).color(theme::TEAL_DIM));
-        });
-        egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(egui::Margin { left: 6, right: 26, top: 22, bottom: 10 })).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                if self.tab != Tab::Controls {
-                    self.capture = None;
-                }
-                match self.tab {
-                    Tab::Play => self.play_tab(ui),
-                    Tab::Graphics => self.graphics_tab(ui),
-                    Tab::Controls => self.controls_tab(ui),
-                    Tab::Files => self.files_tab(ui),
-                    Tab::Saves => self.saves_tab(ui),
-                }
+                ui.add_space(18.0);
+                ui.label(RichText::new("GRAWBox").size(13.0).color(theme::TEAL_DIM));
+                ui.label(RichText::new(report::BUILD).size(11.0).color(theme::TEAL_DIM));
             });
-        });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().inner_margin(egui::Margin { left: 6, right: 26, top: 22, bottom: 10 }))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    if self.tab != Tab::Controls {
+                        self.capture = None;
+                    }
+                    match self.tab {
+                        Tab::Play => self.play_tab(ui),
+                        Tab::Graphics => self.graphics_tab(ui),
+                        Tab::Controls => self.controls_tab(ui),
+                        Tab::Files => self.files_tab(ui),
+                        Tab::Saves => self.saves_tab(ui),
+                    }
+                });
+            });
     }
 }
 
@@ -555,8 +637,7 @@ fn main() -> eframe::Result {
     let result = eframe::run_native("GRAWBox", options, Box::new(|cc| Ok(Box::new(App::new(cc)))));
     // Without a console the reason would be lost.
     if let Err(e) = &result {
-        let _ = std::fs::write(game::home().join("launcher-error.txt"), format!("{e}
-"));
+        let _ = std::fs::write(game::home().join("launcher-error.txt"), format!("{e}\n"));
     }
     result
 }

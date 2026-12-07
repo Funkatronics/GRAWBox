@@ -132,7 +132,9 @@ struct Options {
 /// The options each action takes besides --run-dir; any other is refused, not ignored.
 fn allowed(action: &str) -> &'static [&'static str] {
     match action {
-        "start" => &["--exe", "--game-root", "--entry", "--user-root", "--cache-root", "--resolution", "--adapter", "--extra"],
+        "start" => {
+            &["--exe", "--game-root", "--entry", "--user-root", "--cache-root", "--resolution", "--adapter", "--extra"]
+        }
         "press" => &["--line"],
         "shot" => &["--name"],
         "wait" => &["--pattern", "--min-draws", "--state", "--timeout", "--scripts"],
@@ -152,7 +154,22 @@ fn allowed(action: &str) -> &'static [&'static str] {
         "buttons" => &[],
         "turn" => &["--yaw", "--pitch", "--aim", "--tolerance", "--timeout", "--object"],
         "plan" => &["--file", "--from", "--skip", "--object", "--scripts"],
-        "playtest" => &["--exe", "--game-root", "--entry", "--user-root", "--cache-root", "--resolution", "--adapter", "--extra", "--file", "--from", "--skip", "--object", "--scripts", "--limit"],
+        "playtest" => &[
+            "--exe",
+            "--game-root",
+            "--entry",
+            "--user-root",
+            "--cache-root",
+            "--resolution",
+            "--adapter",
+            "--extra",
+            "--file",
+            "--from",
+            "--skip",
+            "--object",
+            "--scripts",
+            "--limit",
+        ],
         "record" => &["--out", "--timeout", "--object", "--scripts"],
         _ => &[],
     }
@@ -215,14 +232,42 @@ fn parse(arguments: &[String]) -> Result<Options, String> {
             "--aim" => o.aim = true,
             "--file" => o.file = Some(value()?),
             "--from" => o.from = Some(number(a, value()?)?),
-            "--skip" => o.skip = value()?.split(',').map(|n| number(a, n.trim().to_string())).collect::<Result<_, _>>()?,
+            "--skip" => {
+                o.skip = value()?.split(',').map(|n| number(a, n.trim().to_string())).collect::<Result<_, _>>()?
+            }
             "--state" => o.state = Some(value()?),
             "--scripts" => o.scripts = Some(value()?),
             _ if o.action.is_empty() && !a.starts_with('-') => o.action = a.clone(),
             _ => return Err(format!("unknown argument {a}")),
         }
     }
-    if !["start", "press", "shot", "wait", "peek", "poke", "scan", "states", "watch", "pointers", "goto", "look", "views", "characters", "menu", "texts", "nodes", "buttons", "turn", "plan", "playtest", "record", "stop"].contains(&o.action.as_str()) {
+    if ![
+        "start",
+        "press",
+        "shot",
+        "wait",
+        "peek",
+        "poke",
+        "scan",
+        "states",
+        "watch",
+        "pointers",
+        "goto",
+        "look",
+        "views",
+        "characters",
+        "menu",
+        "texts",
+        "nodes",
+        "buttons",
+        "turn",
+        "plan",
+        "playtest",
+        "record",
+        "stop",
+    ]
+    .contains(&o.action.as_str())
+    {
         return Err(format!("unknown action \"{}\" (start, press, shot, wait, peek, poke, scan, states, watch, pointers, goto, look, views, characters, menu, texts, nodes, buttons, turn, plan, playtest, record or stop)", o.action));
     }
     // --timeout is taken by every action, as before (only wait and the controllers use it).
@@ -290,7 +335,8 @@ pub fn main(arguments: &[String]) -> i32 {
             "turn" => {
                 let turned = turn(&options);
                 // The 2 s held on for a shot only after a turn that worked; after a failed one LT is let go.
-                let lines: &[&str] = if turned.is_ok() { &["release triggers", "trigger 1 0 hold 2"] } else { &["release triggers"] };
+                let lines: &[&str] =
+                    if turned.is_ok() { &["release triggers", "trigger 1 0 hold 2"] } else { &["release triggers"] };
                 let released = if options.aim { send_lines(&options.run_dir, lines).map(|_| ()) } else { Ok(()) };
                 match (turned, released) {
                     (turned, Ok(())) => turned,
@@ -362,18 +408,23 @@ fn game_memory(run_dir: &Path, write: bool) -> Result<Process, String> {
     match Process::open_memory(id, write) {
         Some(p) if p.running() && p.start_time() == started && started.is_some() => Ok(p),
         Some(p) if !p.running() => Err("the game is no longer running".into()),
-        Some(p) if p.start_time().is_some() => Err("the game is no longer running (its id is another process now)".into()),
+        Some(p) if p.start_time().is_some() => {
+            Err("the game is no longer running (its id is another process now)".into())
+        }
         Some(_) => Err("the game's start time could not be checked on its memory handle".into()),
         None => Err("the game's memory cannot be opened (it may have just exited)".into()),
     }
 }
 
-
 /// A file the tools write or read for a run: a relative path is in the run folder, so nothing taken
 /// from the game's memory lands in the working directory (the repository, often).
 fn in_run(run_dir: &Path, p: &str) -> String {
     let path = Path::new(p);
-    if path.is_absolute() { p.to_string() } else { run_dir.join(path).display().to_string() }
+    if path.is_absolute() {
+        p.to_string()
+    } else {
+        run_dir.join(path).display().to_string()
+    }
 }
 fn existing(path: &str) -> Result<PathBuf, String> {
     let p = std::path::absolute(path).map_err(|e| format!("{path}: {e}"))?;
@@ -403,7 +454,10 @@ fn start(o: &Options) -> Result<String, String> {
     match game(&o.run_dir) {
         Ok(_) => return Err("a game started here is still running: live stop first".into()),
         // An unreadable pid.txt names no game (written whole by start, so not one of ours).
-        Err(e) if e.starts_with("no game started") || e.starts_with("the game is no longer running") || e.starts_with("pid.txt is not readable") => {}
+        Err(e)
+            if e.starts_with("no game started")
+                || e.starts_with("the game is no longer running")
+                || e.starts_with("pid.txt is not readable") => {}
         Err(e) => return Err(format!("{e}; not started over it")),
     }
     // The game starts in the run folder: relative paths must not reach it.
@@ -424,7 +478,11 @@ fn start(o: &Options) -> Result<String, String> {
         let previous = o.run_dir.join("run.previous.log");
         // If the old copy is held open (a viewer), empty the log instead (the old one is lost then).
         if fs::rename(&log, &previous).is_err() {
-            eprintln!("note: {} or {} is held open, so the last run's log is not kept", log.display(), previous.display());
+            eprintln!(
+                "note: {} or {} is held open, so the last run's log is not kept",
+                log.display(),
+                previous.display()
+            );
             fs::write(&log, "").map_err(|e| {
                 // Lines of the new run after an old one could send the memory tools to the old
                 // run's memory base (and poke to the wrong place): refuse instead.
@@ -452,7 +510,8 @@ fn start(o: &Options) -> Result<String, String> {
     ];
     args.extend(o.extra.iter().cloned());
     // The resolution the game takes: the last given (an --extra one comes after ours), for the crop.
-    let resolution = o.extra.iter().rev().find_map(|a| a.strip_prefix("--ui.resolution=")).unwrap_or(&o.resolution).to_string();
+    let resolution =
+        o.extra.iter().rev().find_map(|a| a.strip_prefix("--ui.resolution=")).unwrap_or(&o.resolution).to_string();
     let mut env = vec![("GRAWBOX_PAD_LIVE".to_string(), pad.clone().into_os_string())];
     // Frame stats every 60 frames (about a second), for wait --min-draws; a caller's value stays,
     // even 0, which turns them off.
@@ -481,7 +540,8 @@ fn start(o: &Options) -> Result<String, String> {
             None if !game.running() => return Err("the game exited at once".into()),
             None => {
                 let stopped = game.kill();
-                let after = if stopped { "it was stopped".to_string() } else { format!("it may still run, process {id}") };
+                let after =
+                    if stopped { "it was stopped".to_string() } else { format!("it may still run, process {id}") };
                 return Err(format!("the game's start time could not be read; {after}"));
             }
         };
@@ -640,7 +700,8 @@ fn aim_off(run_dir: &Path) -> Result<(), String> {
 /// lets go of (left, right, triggers, buttons or all, joined by +); or `cancel`. It drops other
 /// lines silently.
 pub fn pad_line(line: &str) -> bool {
-    const BUTTONS: [&str; 14] = ["UP", "DOWN", "LEFT", "RIGHT", "START", "BACK", "LS", "RS", "LB", "RB", "A", "B", "X", "Y"];
+    const BUTTONS: [&str; 14] =
+        ["UP", "DOWN", "LEFT", "RIGHT", "START", "BACK", "LS", "RS", "LB", "RB", "A", "B", "X", "Y"];
     let words: Vec<&str> = line.split_whitespace().collect();
     // Plain finite numbers: the driver reads with >> double, which takes no nan or inf.
     let numbers = |w: &[&str]| w.iter().all(|a| a.parse::<f64>().is_ok_and(f64::is_finite));
@@ -666,7 +727,9 @@ pub fn pad_lines(text: &str) -> bool {
     text.split(';').enumerate().all(|(i, part)| {
         let words: Vec<&str> = part.split_whitespace().collect();
         match words.as_slice() {
-            ["at", t, rest @ ..] if i > 0 => t.parse::<f64>().is_ok_and(|t| (0.0..=30.0).contains(&t)) && pad_line(&rest.join(" ")),
+            ["at", t, rest @ ..] if i > 0 => {
+                t.parse::<f64>().is_ok_and(|t| (0.0..=30.0).contains(&t)) && pad_line(&rest.join(" "))
+            }
             _ => pad_line(part),
         }
     })
@@ -719,13 +782,16 @@ fn send_lines(run_dir: &Path, lines: &[&str]) -> Result<String, String> {
 /// The write itself (send_lines; the stop handler calls it holding PAD_WRITE).
 fn write_lines(run_dir: &Path, lines: &[&str]) -> Result<String, String> {
     // Words split as pad_lines checks them (any whitespace): `at T rest`, or a line now.
-    let text: String = lines.iter().map(|l| {
-        let words: Vec<&str> = l.split_whitespace().collect();
-        match words.as_slice() {
-            ["at", t, rest @ ..] if !rest.is_empty() => format!("{t} {}\r\n", rest.join(" ")),
-            _ => format!("0 {}\r\n", words.join(" ")),
-        }
-    }).collect();
+    let text: String = lines
+        .iter()
+        .map(|l| {
+            let words: Vec<&str> = l.split_whitespace().collect();
+            match words.as_slice() {
+                ["at", t, rest @ ..] if !rest.is_empty() => format!("{t} {}\r\n", rest.join(" ")),
+                _ => format!("0 {}\r\n", words.join(" ")),
+            }
+        })
+        .collect();
     // LT let go by any line (a plan's own `press release triggers` too): aim_on presses it again.
     // Marked let go only once written: a failed write leaves it held, and aim_off to try again.
     // A queued one (`at T`) too: the driver never drops a queued release (it runs at its time, or a
@@ -744,7 +810,9 @@ fn write_lines(run_dir: &Path, lines: &[&str]) -> Result<String, String> {
     loop {
         let opened = OpenOptions::new().append(true).create(true).open(&pad);
         let written = match opened {
-            Ok(mut f) => f.write_all(text.as_bytes()).map_err(|e| format!("{}: {e} (some lines may have gone)", pad.display())),
+            Ok(mut f) => {
+                f.write_all(text.as_bytes()).map_err(|e| format!("{}: {e} (some lines may have gone)", pad.display()))
+            }
             Err(e) if tries >= 20 => Err(format!("{}: {e}", pad.display())),
             Err(_) => {
                 tries += 1;
@@ -785,7 +853,9 @@ fn cover_icon(width: u32, height: u32, rgb: &[u8]) -> bool {
         let mut n = 0;
         for y in y0..y1 {
             for x in x0..x1 {
-                let i = ((((2 * y + 1) * height / 1440) as usize) * width as usize + ((2 * x + 1) * width / 2560) as usize) * 3;
+                let i = ((((2 * y + 1) * height / 1440) as usize) * width as usize
+                    + ((2 * x + 1) * width / 2560) as usize)
+                    * 3;
                 if rgb[i] < 140 && rgb[i + 1] > 180 && rgb[i + 2] > 180 {
                     n += 1;
                 }
@@ -805,7 +875,9 @@ fn heal_icon(width: u32, height: u32, rgb: &[u8]) -> bool {
         let mut n = 0;
         for y in y0..y1 {
             for x in x0..x1 {
-                let i = ((((2 * y + 1) * height / 1440) as usize) * width as usize + ((2 * x + 1) * width / 2560) as usize) * 3;
+                let i = ((((2 * y + 1) * height / 1440) as usize) * width as usize
+                    + ((2 * x + 1) * width / 2560) as usize)
+                    * 3;
                 if rgb[i] < 140 && rgb[i + 1] > 180 && rgb[i + 2] > 180 {
                     n += 1;
                 }
@@ -831,10 +903,15 @@ fn square_marks(width: u32, height: u32, rgb: &[u8]) -> Option<(f64, f64)> {
         let (r, g, b) = (rgb[i], rgb[i + 1], rgb[i + 2]);
         r > 190 && g > 150 && b < 90 && r >= g
     };
-    let run = |x0: u32, y0: u32, dx: u32, dy: u32, n: u32| (0..n).filter(|&k| yellow(x0 + k * dx, y0 + k * dy)).count() as u32;
+    let run = |x0: u32, y0: u32, dx: u32, dy: u32, n: u32| {
+        (0..n).filter(|&k| yellow(x0 + k * dx, y0 + k * dy)).count() as u32
+    };
     // An edge 1 px wide, maybe a pixel off: the better of two lines.
-    let column = |x: u32, top: u32, n: u32| run(x, top, 0, 1, n).max(run(x + 1, top, 0, 1, n)).max(run(x.saturating_sub(1), top, 0, 1, n));
-    let row = |left: u32, y: u32, n: u32| run(left, y, 1, 0, n).max(run(left, y + 1, 1, 0, n)).max(run(left, y - 1, 1, 0, n));
+    let column = |x: u32, top: u32, n: u32| {
+        run(x, top, 0, 1, n).max(run(x + 1, top, 0, 1, n)).max(run(x.saturating_sub(1), top, 0, 1, n))
+    };
+    let row =
+        |left: u32, y: u32, n: u32| run(left, y, 1, 0, n).max(run(left, y + 1, 1, 0, n)).max(run(left, y - 1, 1, 0, n));
     let mut best: Option<(u32, (f64, f64))> = None;
     for y in 40..680u32 {
         for x in 40..1180u32 {
@@ -842,13 +919,18 @@ fn square_marks(width: u32, height: u32, rgb: &[u8]) -> Option<(f64, f64)> {
                 continue;
             }
             // The edge along from here, and whether the square goes down (a top corner) or up.
-            let across = (1..=60).take_while(|&k| yellow(x + k, y) || yellow(x + k, y + 1) || yellow(x + k, y - 1)).count() as u32 + 1;
+            let across = (1..=60)
+                .take_while(|&k| yellow(x + k, y) || yellow(x + k, y + 1) || yellow(x + k, y - 1))
+                .count() as u32
+                + 1;
             if !(15..=60).contains(&across) || best.is_some_and(|(n, _)| n >= across) {
                 continue;
             }
             let n = across;
             for top in [Some(y), (y + 1).checked_sub(n)].into_iter().flatten().filter(|&t| t >= 1) {
-                if (top == y && (yellow(x, y - 1) || !yellow(x, y + 1))) || (top != y && (yellow(x, y + 1) || !yellow(x, y - 1))) {
+                if (top == y && (yellow(x, y - 1) || !yellow(x, y + 1)))
+                    || (top != y && (yellow(x, y + 1) || !yellow(x, y - 1)))
+                {
                     continue;
                 }
                 let edges = [column(x, top, n), column(x + n - 1, top, n), row(x, top, n), row(x, top + n - 1, n)];
@@ -874,12 +956,16 @@ fn to_square(o: &Options, reached: &AtomicBool) -> Result<String, String> {
     let view = View::new(&process, base, o);
     let (id, _game) = game(&o.run_dir)?;
     let window = win::main_window(id).ok_or("the game has no window to capture")?;
-    let read = || (0..100)
-        .find_map(|_| view.read().or_else(|| {
-            std::thread::sleep(Duration::from_millis(30));
-            None
-        }))
-        .ok_or("the player cannot be read".to_string());
+    let read = || {
+        (0..100)
+            .find_map(|_| {
+                view.read().or_else(|| {
+                    std::thread::sleep(Duration::from_millis(30));
+                    None
+                })
+            })
+            .ok_or("the player cannot be read".to_string())
+    };
     // Several frames: once it was in view in the picture taken after seven looks found nothing
     // (whether it blinks is not known).
     let find = || -> Result<Option<(f64, f64)>, String> {
@@ -894,7 +980,8 @@ fn to_square(o: &Options, reached: &AtomicBool) -> Result<String, String> {
     };
     let turn_to = |heading: f64| {
         let mut t = o.clone();
-        (t.yaw, t.pitch, t.tolerance, t.aim, t.timeout) = (Some((heading + 540.0).rem_euclid(360.0) - 180.0), None, Some(1.5), false, 8);
+        (t.yaw, t.pitch, t.tolerance, t.aim, t.timeout) =
+            (Some((heading + 540.0).rem_euclid(360.0) - 180.0), None, Some(1.5), false, 8);
         turn(&t)
     };
     let (mut per_px, mut lost, mut said, mut sidestep) = (0.06, 0, Vec::new(), 0);
@@ -929,7 +1016,8 @@ fn to_square(o: &Options, reached: &AtomicBool) -> Result<String, String> {
         let far = if sy < 520.0 { 5.0 } else { 2.0 };
         let rad = s.heading.to_radians();
         let mut step = o.clone();
-        (step.x, step.y, step.radius, step.timeout) = (Some(s.player[0] + far * rad.cos()), Some(s.player[1] + far * rad.sin()), Some(0.6), 15);
+        (step.x, step.y, step.radius, step.timeout) =
+            (Some(s.player[0] + far * rad.cos()), Some(s.player[1] + far * rad.sin()), Some(0.6), 15);
         let walked = goto(&step).unwrap_or_else(|e| e);
         said.push(format!("square at ({sx:.0}, {sy:.0}), {far} m: {walked}"));
         // Hardly moved: something in the way (a teammate), maybe in cover against it. Out
@@ -944,7 +1032,8 @@ fn to_square(o: &Options, reached: &AtomicBool) -> Result<String, String> {
             }
             sidestep += 1;
             let side = rad + if sidestep % 2 == 1 { 90f64 } else { -90f64 }.to_radians();
-            (step.x, step.y, step.timeout) = (Some(after.player[0] + 2.5 * side.cos()), Some(after.player[1] + 2.5 * side.sin()), 8);
+            (step.x, step.y, step.timeout) =
+                (Some(after.player[0] + 2.5 * side.cos()), Some(after.player[1] + 2.5 * side.sin()), 8);
             let aside = goto(&step).unwrap_or_else(|e| e);
             said.push(format!("stuck, aside: {aside}"));
         }
@@ -1015,7 +1104,10 @@ fn map_onto(o: &Options, want: (f64, f64)) -> Result<String, String> {
     let first = err;
     for pushes in 0..20 {
         if err.0.abs() <= 3.0 && err.1.abs() <= 3.0 {
-            return Ok(format!("square placed ({:+.1}, {:+.1} px off, from {:+.1}, {:+.1}) after {pushes} pushes", err.0, err.1, first.0, first.1));
+            return Ok(format!(
+                "square placed ({:+.1}, {:+.1} px off, from {:+.1}, {:+.1}) after {pushes} pushes",
+                err.0, err.1, first.0, first.1
+            ));
         }
         let axis = if err.0.abs() >= err.1.abs() { 0 } else { 1 };
         let off = if axis == 0 { err.0 } else { err.1 };
@@ -1038,10 +1130,22 @@ fn map_onto(o: &Options, want: (f64, f64)) -> Result<String, String> {
                 break;
             }
             if clock.elapsed() >= Duration::from_secs(3) {
-                return Err(format!("the map still moving 3 s after push {} ({:+.1}, {:+.1} px off)", pushes + 1, now.0, now.1));
+                return Err(format!(
+                    "the map still moving 3 s after push {} ({:+.1}, {:+.1} px off)",
+                    pushes + 1,
+                    now.0,
+                    now.1
+                ));
             }
         }
-        eprintln!("    push {}: stick {sx:+.2} {sy:+.2} for {hold:.2} s: ({:+.1}, {:+.1}) -> ({:+.1}, {:+.1}) px off", pushes + 1, err.0, err.1, now.0, now.1);
+        eprintln!(
+            "    push {}: stick {sx:+.2} {sy:+.2} for {hold:.2} s: ({:+.1}, {:+.1}) -> ({:+.1}, {:+.1}) px off",
+            pushes + 1,
+            err.0,
+            err.1,
+            now.0,
+            now.1
+        );
         let (before, after) = if axis == 0 { (err.0, now.0) } else { (err.1, now.1) };
         let moved = (before - after) * off.signum(); // towards the cursor is positive
         if moved < -1.0 {
@@ -1052,7 +1156,10 @@ fn map_onto(o: &Options, want: (f64, f64)) -> Result<String, String> {
         }
         err = now;
     }
-    Err(format!("square still {:+.1}, {:+.1} px off after 20 pushes (from {:+.1}, {:+.1})", err.0, err.1, first.0, first.1))
+    Err(format!(
+        "square still {:+.1}, {:+.1} px off after 20 pushes (from {:+.1}, {:+.1})",
+        err.0, err.1, first.0, first.1
+    ))
 }
 
 /// The weapon in hand, by the HUD's weapon label ("MR-C", "Frag gren.", "Zeus MPAR").
@@ -1129,14 +1236,16 @@ fn rocket(o: &Options, reached: &AtomicBool) -> Result<String, String> {
         return Err("the Zeus is still empty after 10 s".into());
     }
     let target = || hud.shown(ZEUS_TARGET).then(|| hud.text(ZEUS_TARGET)).flatten().map(|t| t.trim().to_string());
-    let range = || hud.shown(ZEUS_RANGE).then(|| hud.text(ZEUS_RANGE)).flatten().and_then(|t| t.trim().parse::<f64>().ok());
+    let range =
+        || hud.shown(ZEUS_RANGE).then(|| hud.text(ZEUS_RANGE)).flatten().and_then(|t| t.trim().parse::<f64>().ok());
     let (process, base) = sight(o)?;
     let view = View::new(&process, base, o);
     aim_on(&o.run_dir)?;
     let clock = Instant::now();
     let at = |clock: &Instant| format!("{:.1} s", clock.elapsed().as_secs_f64());
     let result = (|| {
-        let aimed = settled(5.0, &|| view.read().map(|s| s.camera)).ok_or("the view did not come still in 5 s with LT held")?;
+        let aimed =
+            settled(5.0, &|| view.read().map(|s| s.camera)).ok_or("the view did not come still in 5 s with LT held")?;
         if !until(20.0, &|| target().is_some()) {
             return Err(format!("view still at {aimed:.1} s; no target in the Zeus's sights in 20 s"));
         }
@@ -1144,7 +1253,10 @@ fn rocket(o: &Options, reached: &AtomicBool) -> Result<String, String> {
         let sighted = at(&clock);
         let first = range();
         if settled(15.0, &|| target().and(range()).map(|r| [r, 0.0, 0.0])).is_none() {
-            return Err(format!("{name} in the sights at {sighted}; its range did not come still in 15 s ({first:?} m, then {:?} m)", range()));
+            return Err(format!(
+                "{name} in the sights at {sighted}; its range did not come still in 15 s ({first:?} m, then {:?} m)",
+                range()
+            ));
         }
         let still = format!("{} at {:.1} m", at(&clock), range().unwrap_or_default());
         send(&o.run_dir, "trigger 1 1 hold 0.4")?;
@@ -1227,7 +1339,11 @@ fn choose(o: &Options, button: &str, direction: &str, want: &str) -> Result<Stri
         seen.push(if moved { now } else { format!("{now} (icon same)") });
     }
     let said = seen.join(" > ");
-    if wanted(&weapon()) { Ok(said) } else { Err(format!("no {want} in hand: {said}")) }
+    if wanted(&weapon()) {
+        Ok(said)
+    } else {
+        Err(format!("no {want} in hand: {said}"))
+    }
 }
 
 /// Until the tutorial's instruction line shows text matching `pattern`, `seconds` at most.
@@ -1281,7 +1397,8 @@ fn kit_menu(o: &Options) -> Result<String, String> {
         std::thread::sleep(Duration::from_millis(250));
     };
     let titles = || hud.texts(KIT_TITLE).iter().map(|t| t.trim().to_string()).collect::<Vec<_>>();
-    let mut said = vec![format!("menu up {:.1} s after the step began, titles {:?}", clock.elapsed().as_secs_f64(), titles())];
+    let mut said =
+        vec![format!("menu up {:.1} s after the step began, titles {:?}", clock.elapsed().as_secs_f64(), titles())];
     for _ in 0..8 {
         let before = titles();
         send(&o.run_dir, "A hold 0.2")?;
@@ -1303,7 +1420,8 @@ fn kit_menu(o: &Options) -> Result<String, String> {
             gone = None;
             let now = titles();
             if now != before {
-                let page = now.iter().enumerate().find(|&(i, t)| before.get(i) != Some(t)).map_or("?", |(_, t)| t.as_str());
+                let page =
+                    now.iter().enumerate().find(|&(i, t)| before.get(i) != Some(t)).map_or("?", |(_, t)| t.as_str());
                 said.push(format!("A: {page}"));
                 break;
             }
@@ -1355,8 +1473,8 @@ fn wait(o: &Options) -> Result<String, String> {
         offset = f.metadata().map(|m| m.len()).unwrap_or(0);
         if offset > 0 {
             let mut last = [0u8];
-            partial = f.seek(SeekFrom::Start(offset - 1)).and_then(|_| f.read_exact(&mut last)).is_ok()
-                && last[0] != b'\n';
+            partial =
+                f.seek(SeekFrom::Start(offset - 1)).and_then(|_| f.read_exact(&mut last)).is_ok() && last[0] != b'\n';
         }
     }
     let clock = Instant::now();
@@ -1367,11 +1485,8 @@ fn wait(o: &Options) -> Result<String, String> {
             let mut bytes = Vec::new();
             if f.seek(SeekFrom::Start(offset)).is_ok() && f.read_to_end(&mut bytes).is_ok() && !bytes.is_empty() {
                 // Nothing more comes after an exit, so a last line without its end counts too.
-                let complete = if exited {
-                    Some(bytes.len())
-                } else {
-                    bytes.iter().rposition(|&b| b == b'\n').map(|i| i + 1)
-                };
+                let complete =
+                    if exited { Some(bytes.len()) } else { bytes.iter().rposition(|&b| b == b'\n').map(|i| i + 1) };
                 if let Some(end) = complete {
                     offset += end as u64;
                     let text = String::from_utf8_lossy(&bytes[..end]);
@@ -1419,8 +1534,7 @@ fn guest_base(run_dir: &Path) -> Result<u64, String> {
     if lines.len() > 1 {
         return Err("run.log holds more than one run: stop the game and start it again with live start".into());
     }
-    let line = lines.first().copied()
-        .ok_or("the log has no guest memory line yet")?;
+    let line = lines.first().copied().ok_or("the log has no guest memory line yet")?;
     let rest = line.split("virtual base 0x").nth(1).unwrap_or_default();
     let hex: String = rest.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
     // The line goes on after the number: a line cut where the read stopped has nothing after it.
@@ -1473,7 +1587,8 @@ fn pointers(o: &Options) -> Result<String, String> {
     let (id, _) = game(&o.run_dir)?;
     // The table only tells code from data: without it every word may start a path, and that is
     // said with the paths rather than nothing found.
-    let (table, note) = match crate::watch::program_base(id).ok_or("the program's load address was not found".to_string())
+    let (table, note) = match crate::watch::program_base(id)
+        .ok_or("the program's load address was not found".to_string())
         .and_then(|program| function_table(&process, program))
     {
         Ok(table) => (table, String::new()),
@@ -1485,7 +1600,8 @@ fn pointers(o: &Options) -> Result<String, String> {
     // a wider guess could take in the data after the code and lose real ones.
     let code = (table.values().min().copied().unwrap_or(0), table.values().max().copied().unwrap_or(0) + 0x1000);
     let depth = o.depth.unwrap_or(3);
-    let max_offset = u32::try_from(number(o.offset.as_deref().unwrap_or("0x400"))?).map_err(|_| "--offset is at most 0xFFFFFFFF")?;
+    let max_offset =
+        u32::try_from(number(o.offset.as_deref().unwrap_or("0x400"))?).map_err(|_| "--offset is at most 0xFFFFFFFF")?;
     let mut pass = |targets: &[u32]| {
         crate::pointers::holders(targets, max_offset, 64, &mut |f| {
             // Each holder once (SCAN_RANGES), and pointers matched in one view of the memory they
@@ -1499,7 +1615,11 @@ fn pointers(o: &Options) -> Result<String, String> {
     };
     // Searched in one view of the memory (canonical): the paths lead there, said when not the address given.
     let found_as = crate::watch::canonical(target as u32);
-    let to = if u64::from(found_as) == target { format!("0x{target:08X}") } else { format!("0x{target:08X} (the paths lead to its view 0x{found_as:08X})") };
+    let to = if u64::from(found_as) == target {
+        format!("0x{target:08X}")
+    } else {
+        format!("0x{target:08X} (the paths lead to its view 0x{found_as:08X})")
+    };
     let paths = crate::pointers::search(found_as, depth, code, &mut pass);
     if paths.is_empty() {
         return Ok(format!("{note}no path of up to {depth} links from the image to {to}"));
@@ -1511,10 +1631,12 @@ fn pointers(o: &Options) -> Result<String, String> {
         let start = p.trim_start_matches('[').get(2..10).and_then(|a| u32::from_str_radix(a, 16).ok());
         !table.is_empty() && start.is_some_and(|s| s >= code.1 && s < code.1.saturating_add(0x10000))
     };
-    let shown = paths.iter().take(50).map(|p| if near_end(p) {
-        format!("{p}  (within 64 KB after the guessed end of code: may be an instruction word)")
-    } else {
-        p.clone()
+    let shown = paths.iter().take(50).map(|p| {
+        if near_end(p) {
+            format!("{p}  (within 64 KB after the guessed end of code: may be an instruction word)")
+        } else {
+            p.clone()
+        }
     });
     Ok(format!("{note}paths to {to}:\n{}", shown.collect::<Vec<_>>().join("\n")))
 }
@@ -1702,8 +1824,10 @@ impl HitReader {
         }
         match got {
             0 => Ok(None),
-            8 => Ok(Some((u32::from_le_bytes([record[0], record[1], record[2], record[3]]),
-                          f32::from_le_bytes([record[4], record[5], record[6], record[7]])))),
+            8 => Ok(Some((
+                u32::from_le_bytes([record[0], record[1], record[2], record[3]]),
+                f32::from_le_bytes([record[4], record[5], record[6], record[7]]),
+            ))),
             _ => Err(format!("{} is cut short (its last hit is incomplete)", self.path)),
         }
     }
@@ -1722,7 +1846,10 @@ fn scan(o: &Options) -> Result<String, String> {
     }
     let pair = |name: &str, r: &str| {
         let (a, b) = r.split_once(':').ok_or(format!("{name} is min:max"))?;
-        let (a, b): (f32, f32) = (a.parse().map_err(|_| format!("{name} is min:max"))?, b.parse().map_err(|_| format!("{name} is min:max"))?);
+        let (a, b): (f32, f32) = (
+            a.parse().map_err(|_| format!("{name} is min:max"))?,
+            b.parse().map_err(|_| format!("{name} is min:max"))?,
+        );
         if !a.is_finite() || !b.is_finite() {
             return Err(format!("{name} takes finite numbers"));
         }
@@ -1753,7 +1880,9 @@ fn scan(o: &Options) -> Result<String, String> {
     let next_ok = |address: u32| {
         let mut bytes = [0u8; 4];
         address as u64 + 8 <= GUEST_END
-            && next.is_none_or(|(a, b)| process.read(base + address as u64 + 4, &mut bytes) && (a..=b).contains(&f32::from_be_bytes(bytes)))
+            && next.is_none_or(|(a, b)| {
+                process.read(base + address as u64 + 4, &mut bytes) && (a..=b).contains(&f32::from_be_bytes(bytes))
+            })
     };
     // Read before the file is made, as --within and --out may name the same file.
     let run_file = |p: &str| in_run(&o.run_dir, p);
@@ -1809,11 +1938,17 @@ fn scan(o: &Options) -> Result<String, String> {
         each_scanned(&process, base, |at, chunk| {
             for (i, bytes) in chunk.as_chunks::<4>().0.iter().enumerate() {
                 let now = f32::from_be_bytes(*bytes);
-                if (zeros || now != 0.0) && filter.keeps(now, None) && (next.is_none() || match chunk.get(4 * i + 4..4 * i + 8) {
-                    // The next float is usually in this piece; read it on its own only at the end.
-                    Some(b) => next.is_some_and(|(lo, hi)| (lo..=hi).contains(&f32::from_be_bytes([b[0], b[1], b[2], b[3]]))),
-                    None => next_ok((at + 4 * i as u64) as u32),
-                }) {
+                if (zeros || now != 0.0)
+                    && filter.keeps(now, None)
+                    && (next.is_none()
+                        || match chunk.get(4 * i + 4..4 * i + 8) {
+                            // The next float is usually in this piece; read it on its own only at the end.
+                            Some(b) => next.is_some_and(|(lo, hi)| {
+                                (lo..=hi).contains(&f32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+                            }),
+                            None => next_ok((at + 4 * i as u64) as u32),
+                        })
+                {
                     hits.add((at + 4 * i as u64) as u32, now);
                 }
             }
@@ -1886,7 +2021,9 @@ impl Hits {
 /// "address -> word" lines; all of them go to --out if given. Not a float scan: no --within.
 fn find_words(o: &Options, range: &str) -> Result<String, String> {
     if o.within.is_some() || o.compare.is_some() || o.float.is_some() || o.range.is_some() || o.next.is_some() {
-        return Err("--word lists words in all memory; it takes no --within, --compare, --float, --range or --next".into());
+        return Err(
+            "--word lists words in all memory; it takes no --within, --compare, --float, --range or --next".into()
+        );
     }
     let (a, b) = range.split_once(':').ok_or("--word is min:max")?;
     let bound = |text: &str| u32::try_from(number(text)?).map_err(|_| format!("--word: {text} is more than 32 bits"));
@@ -1897,8 +2034,13 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
     let process = game_memory(&o.run_dir, false)?;
     let base = guest_base(&o.run_dir)?;
     let out_path = o.out.as_deref().map(|p| in_run(&o.run_dir, p));
-    let mut out = out_path.as_deref()
-        .map(|path| fs::File::create(format!("{path}.part")).map(std::io::BufWriter::new).map_err(|e| format!("{path}.part: {e}")))
+    let mut out = out_path
+        .as_deref()
+        .map(|path| {
+            fs::File::create(format!("{path}.part"))
+                .map(std::io::BufWriter::new)
+                .map_err(|e| format!("{path}.part: {e}"))
+        })
         .transpose()?;
     let (mut count, mut shown, mut error) = (0u64, Vec::new(), None);
     each_scanned(&process, base, |at, chunk| {
@@ -1930,7 +2072,8 @@ fn find_words(o: &Options, range: &str) -> Result<String, String> {
             let _ = fs::remove_file(format!("{}.part", out_path.as_deref().unwrap_or_default()));
             return Err(format!("--out: {e}"));
         }
-        drop(file); // closed before the rename, which Windows refuses on an open file
+        // Closed before the rename, which Windows refuses on an open file.
+        drop(file);
         // Only a whole list takes the name: an earlier one there stays if this fails.
         let path = out_path.as_deref().unwrap_or_default();
         if let Err(e) = fs::rename(format!("{path}.part"), path) {
@@ -1983,7 +2126,8 @@ fn state_name(text: &[u8]) -> Option<(String, bool)> {
         let first = rest.iter().position(|&c| c == b']')?;
         let rest2 = rest[first + 1..].strip_prefix(b"[")?;
         let second = rest2.iter().position(|&c| c == b']')?;
-        (word(&rest[..first]) && word(&rest2[..second])).then(|| String::from_utf8_lossy(&bytes[..first + second + 4]).into_owned())
+        (word(&rest[..first]) && word(&rest2[..second]))
+            .then(|| String::from_utf8_lossy(&bytes[..first + second + 4]).into_owned())
     };
     // Read both ways: as converted (entered) and with each 4 bytes reversed (not yet run).
     let reversed: Vec<u8> = text.chunks(4).flat_map(|c| c.iter().rev().copied()).collect();
@@ -2137,7 +2281,12 @@ fn wait_state(o: &Options, pattern: &str) -> Result<String, String> {
 /// wait_state, setting `scanned` once its first full scan of the scripts is done: a plan step's
 /// action starts only then, so a state it enters is not taken as entered before it. `cancel` ends
 /// it as its time running out would (a plan's watch, timed by the step that takes it up).
-fn wait_state_with(o: &Options, pattern: &str, scanned_once: &AtomicBool, cancel: &AtomicBool) -> Result<String, String> {
+fn wait_state_with(
+    o: &Options,
+    pattern: &str,
+    scanned_once: &AtomicBool,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
     let pattern = Pattern::new(pattern).map_err(|e| format!("bad --state: {e}"))?;
     let scripts = script_range(o)?;
     let process = game_memory(&o.run_dir, false)?;
@@ -2148,7 +2297,11 @@ fn wait_state_with(o: &Options, pattern: &str, scanned_once: &AtomicBool, cancel
         match guest_base(&o.run_dir) {
             Ok(base) => break base,
             // Only a line not written yet can come while waiting; other errors are final.
-            Err(e) if !(e.contains("no log yet") || e.contains("no guest memory line") || e.contains("not complete")) => return Err(e),
+            Err(e)
+                if !(e.contains("no log yet") || e.contains("no guest memory line") || e.contains("not complete")) =>
+            {
+                return Err(e)
+            }
             Err(_) if game.running() && clock.elapsed() < Duration::from_secs(o.timeout) => {
                 std::thread::sleep(Duration::from_millis(250)); // polling the log
             }
@@ -2171,10 +2324,14 @@ fn wait_state_with(o: &Options, pattern: &str, scanned_once: &AtomicBool, cancel
             found.into_iter().filter(|s| pattern.is_match(&s.name)).collect()
         } else {
             // Between scans, the matching blocks seen so far, entered or not.
-            tracker.addresses().into_iter().filter_map(|address| {
-                let (name, entered) = state_name(&trace_text(&process, base, address as u64))?;
-                pattern.is_match(&name).then_some(ScriptState { address, name, entered })
-            }).collect()
+            tracker
+                .addresses()
+                .into_iter()
+                .filter_map(|address| {
+                    let (name, entered) = state_name(&trace_text(&process, base, address as u64))?;
+                    pattern.is_match(&name).then_some(ScriptState { address, name, entered })
+                })
+                .collect()
         };
         if let Some((name, already)) = tracker.scan(&found) {
             // Entered before the wait, or what is left of an earlier load: memory can't tell.
@@ -2211,7 +2368,9 @@ fn function_table(process: &Process, image_base: u64) -> Result<std::collections
     if header.get(pe..pe + 4) != Some(b"PE\0\0") {
         return Err("the program's PE header is not where its DOS header says".into());
     }
-    let size = header.get(pe + 0x50..pe + 0x54).map(|b| u32::from_le_bytes(b.try_into().unwrap_or_default()))
+    let size = header
+        .get(pe + 0x50..pe + 0x54)
+        .map(|b| u32::from_le_bytes(b.try_into().unwrap_or_default()))
         .ok_or("the program's PE header is not readable")? as usize;
     // A size read wrongly must not become a 4 GB buffer: the program is far smaller than 1 GB.
     if size == 0 || size > 0x4000_0000 {
@@ -2252,7 +2411,8 @@ fn watch(o: &Options) -> Result<String, String> {
     let mut views = crate::watch::views(address);
     let unwatched = views.split_off(views.len().min(4));
     let hosts: Vec<u64> = views.iter().map(|v| base + v).collect();
-    let (hits, image_base, unarmed, uncleared) = crate::watch::writers(id, &hosts, length, seconds, o.most.unwrap_or(1000))?;
+    let (hits, image_base, unarmed, uncleared) =
+        crate::watch::writers(id, &hosts, length, seconds, o.most.unwrap_or(1000))?;
     let total: usize = hits.values().sum();
     let also = views[1..].iter().map(|v| format!("0x{v:X}")).collect::<Vec<_>>();
     let also = if also.is_empty() { String::new() } else { format!(" (and its views {})", also.join(", ")) };
@@ -2261,10 +2421,14 @@ fn watch(o: &Options) -> Result<String, String> {
         lines.push(format!("{unarmed} threads could not be armed: their writes are not counted"));
     }
     if uncleared > 0 {
-        lines.push(format!("{uncleared} threads may still hold the breakpoint: the game may stop at the next write there"));
+        lines.push(format!(
+            "{uncleared} threads may still hold the breakpoint: the game may stop at the next write there"
+        ));
     }
     for v in &unwatched {
-        lines.push(format!("not watched (no debug register left): 0x{v:X}, the SDK's own view: its writes are not counted"));
+        lines.push(format!(
+            "not watched (no debug register left): 0x{v:X}, the SDK's own view: its writes are not counted"
+        ));
     }
     match function_table(&process, image_base) {
         Ok(table) => {
@@ -2320,7 +2484,8 @@ const ACTOR_POSITION: u64 = 0x290;
 /// of `at` across and 3 m of it up or down.
 fn position_near(bytes: &[u8], at: [f64; 3], radius: f64) -> Option<[f64; 3]> {
     let f: Vec<f64> = bytes.as_chunks::<4>().0.iter().take(4).map(|b| f32::from_be_bytes(*b) as f64).collect();
-    (f.len() == 4 && f[3] == 1.0 && (f[0] - at[0]).hypot(f[1] - at[1]) <= radius && (f[2] - at[2]).abs() <= 3.0).then(|| [f[0], f[1], f[2]])
+    (f.len() == 4 && f[3] == 1.0 && (f[0] - at[0]).hypot(f[1] - at[1]) <= radius && (f[2] - at[2]).abs() <= 3.0)
+        .then(|| [f[0], f[1], f[2]])
 }
 
 /// Every position in guest memory laid out as the characters keep theirs, near `at` (see
@@ -2346,7 +2511,8 @@ fn positions_near(process: &Process, base: u64, at: [f64; 3], radius: f64) -> Ve
 fn lying_clusters(found: &[[f64; 3]], listed: &[[f64; 3]], player: [f64; 3], feet: f64) -> Vec<([f64; 3], usize)> {
     let near = |a: &[f64; 3], b: &[f64; 3]| (a[0] - b[0]).hypot(a[1] - b[1]);
     let upright = |p: &[f64; 3]| found.iter().any(|q| near(p, q) <= 0.5 && q[2] > feet + 0.6 && q[2] < feet + 1.65);
-    let mut low: Vec<[f64; 3]> = found.iter()
+    let mut low: Vec<[f64; 3]> = found
+        .iter()
         .filter(|p| p[2] >= feet - 0.1 && p[2] <= feet + 0.5 && listed.iter().all(|l| near(p, l) >= 2.0))
         .filter(|p| near(p, &player) >= 1.5 && !upright(p))
         .copied()
@@ -2372,15 +2538,18 @@ fn characters(o: &Options) -> Result<String, String> {
     // Read again for up to 3 s: one read caught mid-frame fails.
     let view = View::new(&process, base, o);
     let me = (0..100)
-        .find_map(|_| view.read().or_else(|| {
-            std::thread::sleep(Duration::from_millis(30));
-            None
-        }))
+        .find_map(|_| {
+            view.read().or_else(|| {
+                std::thread::sleep(Duration::from_millis(30));
+                None
+            })
+        })
         .ok_or("the player cannot be read")?
         .player;
     let radius = o.radius.unwrap_or(6.0);
     let found = positions_near(&process, base, me, radius);
-    let mut lines = vec![format!("player ({:.2}, {:.2}, {:.2}); {} positions within {radius} m", me[0], me[1], me[2], found.len())];
+    let mut lines =
+        vec![format!("player ({:.2}, {:.2}, {:.2}); {} positions within {radius} m", me[0], me[1], me[2], found.len())];
     lines.extend(found.iter().map(|(a, p)| format!("0x{a:08X} ({:.2}, {:.2}, {:.2})", p[0], p[1], p[2])));
     Ok(lines.join("\n"))
 }
@@ -2484,13 +2653,24 @@ fn aim_at(o: &Options, view: &View, target: [f64; 3]) -> Result<String, String> 
 /// aimed turn pushes harder when it stalls. Aimed through a
 /// scope the view pitches slowly and the smallest pushes don't move it at all (stuck
 /// 1.5 degrees low on a crate); but in cover it drops the lean (fire-at goes without it).
-fn aim_within(o: &Options, view: &View, target: [f64; 3], tolerance: f64, seconds: u64, pitch_first: bool) -> Result<String, String> {
-    let read = || (0..100) // 3 s: leaned and aimed the view drops out for a second at times
-        .find_map(|_| view.read().or_else(|| {
-            std::thread::sleep(Duration::from_millis(30));
-            None
-        }))
-        .ok_or("the player or the view cannot be read");
+fn aim_within(
+    o: &Options,
+    view: &View,
+    target: [f64; 3],
+    tolerance: f64,
+    seconds: u64,
+    pitch_first: bool,
+) -> Result<String, String> {
+    let read = || {
+        (0..100) // 3 s: leaned and aimed the view drops out for a second at times
+            .find_map(|_| {
+                view.read().or_else(|| {
+                    std::thread::sleep(Duration::from_millis(30));
+                    None
+                })
+            })
+            .ok_or("the player or the view cannot be read")
+    };
     let angles = |s: &Sight| {
         let (dx, dy, dz) = (target[0] - s.camera[0], target[1] - s.camera[1], target[2] - s.camera[2]);
         (dy.atan2(dx).to_degrees(), dz.atan2(dx.hypot(dy)).to_degrees())
@@ -2541,7 +2721,9 @@ const DEAD_BYTE: u64 = 0x520;
 /// Whether the character object at `word` is marked dead (either mark), or can't be read.
 fn is_dead(process: &Process, base: u64, word: u32) -> bool {
     let (mut flags, mut byte) = ([0u8; 4], [0u8; 1]);
-    if !process.read(base + word as u64 + DEAD_FLAGS, &mut flags) || !process.read(base + word as u64 + DEAD_BYTE, &mut byte) {
+    if !process.read(base + word as u64 + DEAD_FLAGS, &mut flags)
+        || !process.read(base + word as u64 + DEAD_BYTE, &mut byte)
+    {
         return true;
     }
     dead_marks(u32::from_be_bytes(flags), byte[0])
@@ -2559,13 +2741,21 @@ fn player_now(view: &View) -> Option<[f64; 3]> {
 
 /// The living character nearest (x, y) within the radius (`alive` says who is: is_dead). Not the
 /// player (in the list too): none within 2 m of `player`, when it was read.
-fn nearest_standing(all: Vec<(u32, [f64; 3])>, near: (f64, f64), radius: f64, player: Option<[f64; 3]>, alive: impl Fn(u32) -> bool) -> Option<(u32, [f64; 3])> {
+fn nearest_standing(
+    all: Vec<(u32, [f64; 3])>,
+    near: (f64, f64),
+    radius: f64,
+    player: Option<[f64; 3]>,
+    alive: impl Fn(u32) -> bool,
+) -> Option<(u32, [f64; 3])> {
     let from = |p: &[f64; 3]| (p[0] - near.0).hypot(p[1] - near.1);
     let me = |p: &[f64; 3]| player.is_some_and(|m| (p[0] - m[0]).hypot(p[1] - m[1]) < 2.0);
     // Nor the entries about 117 m up that wander the map (not people on the ground): one inside
     // the circle had order-at aim 66 degrees up.
     let level = |p: &[f64; 3]| player.map_or(p[2] < 50.0, |m| (p[2] - m[2]).abs() < 15.0);
-    all.into_iter().filter(|(id, p)| from(p) <= radius && !me(p) && level(p) && alive(*id)).min_by(|(_, a), (_, b)| from(a).total_cmp(&from(b)))
+    all.into_iter()
+        .filter(|(id, p)| from(p) <= radius && !me(p) && level(p) && alive(*id))
+        .min_by(|(_, a), (_, b)| from(a).total_cmp(&from(b)))
 }
 
 /// Aims at the character standing nearest (x, y) and orders the squad onto it (UP, aim held), as
@@ -2582,7 +2772,11 @@ fn order_at(o: &Options, near: (f64, f64), radius: f64) -> Result<String, String
         if !process.running() {
             return Err("the game exited".into());
         }
-        if let Some(found) = nearest_standing(actors(&process, base).unwrap_or_default(), near, radius, player_now(&view), |id| !is_dead(&process, base, id)) {
+        if let Some(found) =
+            nearest_standing(actors(&process, base).unwrap_or_default(), near, radius, player_now(&view), |id| {
+                !is_dead(&process, base, id)
+            })
+        {
             break found;
         }
         if clock.elapsed() >= Duration::from_secs(15) {
@@ -2624,24 +2818,32 @@ fn heal_near(o: &Options, near: (f64, f64), radius: f64, reached: &AtomicBool) -
     let view = View::new(&process, base, o);
     let (id, _game) = game(&o.run_dir)?;
     let window = win::main_window(id).ok_or("the game has no window to capture")?;
-    let read = || (0..100)
-        .find_map(|_| view.read().or_else(|| {
-            std::thread::sleep(Duration::from_millis(30));
-            None
-        }))
-        .ok_or("the player cannot be read".to_string());
+    let read = || {
+        (0..100)
+            .find_map(|_| {
+                view.read().or_else(|| {
+                    std::thread::sleep(Duration::from_millis(30));
+                    None
+                })
+            })
+            .ok_or("the player cannot be read".to_string())
+    };
     let s = read()?;
     let feet = s.player[2] - 2.0;
-    let found: Vec<[f64; 3]> = positions_near(&process, base, [near.0, near.1, feet], radius).into_iter().map(|(_, p)| p).collect();
+    let found: Vec<[f64; 3]> =
+        positions_near(&process, base, [near.0, near.1, feet], radius).into_iter().map(|(_, p)| p).collect();
     let listed: Vec<[f64; 3]> = actors_soon(&process, base)?.into_iter().map(|(_, p)| p).collect();
     let from = |p: &[f64; 3]| (p[0] - s.player[0]).hypot(p[1] - s.player[1]);
-    let mut lying: Vec<[f64; 3]> = lying_clusters(&found, &listed, s.player, feet).into_iter().map(|(p, _)| p).collect();
+    let mut lying: Vec<[f64; 3]> =
+        lying_clusters(&found, &listed, s.player, feet).into_iter().map(|(p, _)| p).collect();
     lying.sort_by(|a, b| from(a).total_cmp(&from(b)));
     lying.truncate(10);
     if lying.is_empty() {
         return Err(format!("nobody lying within {radius} m of ({}, {})", near.0, near.1));
     }
-    let at = |v: &[[f64; 3]]| v.iter().map(|p| format!("({:.2}, {:.2}, {:.2})", p[0], p[1], p[2])).collect::<Vec<_>>().join(", ");
+    let at = |v: &[[f64; 3]]| {
+        v.iter().map(|p| format!("({:.2}, {:.2}, {:.2})", p[0], p[1], p[2])).collect::<Vec<_>>().join(", ")
+    };
     let mut said = vec![format!("lying: {}", at(&lying))];
     // To `short` of it on the line from the player, facing it (a pitch as aim_within reckons one,
     // from the camera); then whether the heal icon is up.
@@ -2650,7 +2852,8 @@ fn heal_near(o: &Options, near: (f64, f64), radius: f64, reached: &AtomicBool) -
         let (dx, dy) = (down[0] - s.player[0], down[1] - s.player[1]);
         let k = ((dx.hypot(dy) - short) / dx.hypot(dy)).max(0.0);
         let mut step = o.clone();
-        (step.x, step.y, step.radius, step.timeout) = (Some(s.player[0] + dx * k), Some(s.player[1] + dy * k), Some(0.3), 30);
+        (step.x, step.y, step.radius, step.timeout) =
+            (Some(s.player[0] + dx * k), Some(s.player[1] + dy * k), Some(0.3), 30);
         let walked = goto(&step).unwrap_or_else(|e| e);
         // Walked into a wall by a body, the player can end in cover, where he neither turns to it nor
         // heals: out of it first (Y only with that on offer).
@@ -2662,8 +2865,13 @@ fn heal_near(o: &Options, near: (f64, f64), radius: f64, reached: &AtomicBool) -
         let s = read()?;
         let (dx, dy, dz) = (down[0] - s.camera[0], down[1] - s.camera[1], down[2] - s.camera[2]);
         let mut face = o.clone();
-        (face.yaw, face.pitch, face.tolerance, face.aim, face.timeout) =
-            (Some(dy.atan2(dx).to_degrees()), Some(dz.atan2(dx.hypot(dy)).to_degrees().max(-45.0)), Some(5.0), false, 8);
+        (face.yaw, face.pitch, face.tolerance, face.aim, face.timeout) = (
+            Some(dy.atan2(dx).to_degrees()),
+            Some(dz.atan2(dx.hypot(dy)).to_degrees().max(-45.0)),
+            Some(5.0),
+            false,
+            8,
+        );
         let faced = turn(&face).unwrap_or_else(|e| e);
         std::thread::sleep(Duration::from_millis(300));
         let (width, height, rgb) = frame(&o.run_dir, window)?;
@@ -2687,7 +2895,12 @@ fn heal_near(o: &Options, near: (f64, f64), radius: f64, reached: &AtomicBool) -
             presses += 1;
             std::thread::sleep(Duration::from_millis(2500));
         }
-        said.push(format!("by ({:.2}, {:.2}): {how}; {}", down[0], down[1], if icon { format!("heal icon, Y {presses}x") } else { "no heal icon".into() }));
+        said.push(format!(
+            "by ({:.2}, {:.2}): {how}; {}",
+            down[0],
+            down[1],
+            if icon { format!("heal icon, Y {presses}x") } else { "no heal icon".into() }
+        ));
     }
     Ok(said.join("; "))
 }
@@ -2698,18 +2911,24 @@ fn heal_near(o: &Options, near: (f64, f64), radius: f64, reached: &AtomicBool) -
 fn order_heal(o: &Options, near: (f64, f64), radius: f64, reached: &AtomicBool) -> Result<String, String> {
     let (process, base) = sight(o)?;
     let view = View::new(&process, base, o);
-    let read = || (0..100)
-        .find_map(|_| view.read().or_else(|| {
-            std::thread::sleep(Duration::from_millis(30));
-            None
-        }))
-        .ok_or("the player cannot be read".to_string());
+    let read = || {
+        (0..100)
+            .find_map(|_| {
+                view.read().or_else(|| {
+                    std::thread::sleep(Duration::from_millis(30));
+                    None
+                })
+            })
+            .ok_or("the player cannot be read".to_string())
+    };
     let s = read()?;
     let feet = s.player[2] - 2.0;
-    let found: Vec<[f64; 3]> = positions_near(&process, base, [near.0, near.1, feet], radius).into_iter().map(|(_, p)| p).collect();
+    let found: Vec<[f64; 3]> =
+        positions_near(&process, base, [near.0, near.1, feet], radius).into_iter().map(|(_, p)| p).collect();
     let listed: Vec<[f64; 3]> = actors_soon(&process, base)?.into_iter().map(|(_, p)| p).collect();
     let from = |p: &[f64; 3]| (p[0] - s.player[0]).hypot(p[1] - s.player[1]);
-    let mut lying: Vec<[f64; 3]> = lying_clusters(&found, &listed, s.player, feet).into_iter().map(|(p, _)| p).collect();
+    let mut lying: Vec<[f64; 3]> =
+        lying_clusters(&found, &listed, s.player, feet).into_iter().map(|(p, _)| p).collect();
     lying.sort_by(|a, b| from(a).total_cmp(&from(b)));
     lying.truncate(10);
     if lying.is_empty() {
@@ -2723,8 +2942,13 @@ fn order_heal(o: &Options, near: (f64, f64), radius: f64, reached: &AtomicBool) 
         let s = read()?;
         let (dx, dy, dz) = (down[0] - s.camera[0], down[1] - s.camera[1], down[2] - s.camera[2]);
         let mut face = o.clone();
-        (face.yaw, face.pitch, face.tolerance, face.aim, face.timeout) =
-            (Some(dy.atan2(dx).to_degrees()), Some(dz.atan2(dx.hypot(dy)).to_degrees().max(-45.0)), Some(3.0), false, 8);
+        (face.yaw, face.pitch, face.tolerance, face.aim, face.timeout) = (
+            Some(dy.atan2(dx).to_degrees()),
+            Some(dz.atan2(dx.hypot(dy)).to_degrees().max(-45.0)),
+            Some(3.0),
+            false,
+            8,
+        );
         let faced = turn(&face).unwrap_or_else(|e| e);
         std::thread::sleep(Duration::from_millis(500));
         let mut pic = o.clone();
@@ -2746,12 +2970,16 @@ fn order_heal(o: &Options, near: (f64, f64), radius: f64, reached: &AtomicBool) 
 fn fire_at(o: &Options, near: (f64, f64), shots: usize, radius: f64, reached: &AtomicBool) -> Result<String, String> {
     let (process, base) = sight(o)?;
     let view = View::new(&process, base, o);
-    let read = || (0..100) // 3 s: being shot, the view drops out for a moment at times
-        .find_map(|_| view.read().or_else(|| {
-            std::thread::sleep(Duration::from_millis(30));
-            None
-        }))
-        .ok_or("the player or the view cannot be read".to_string());
+    let read = || {
+        (0..100) // 3 s: being shot, the view drops out for a moment at times
+            .find_map(|_| {
+                view.read().or_else(|| {
+                    std::thread::sleep(Duration::from_millis(30));
+                    None
+                })
+            })
+            .ok_or("the player or the view cannot be read".to_string())
+    };
     // Into cover first: the aim is taken from there. Let go of any trigger, held by aim_on or a
     // plan's press.
     send(&o.run_dir, "release triggers")?;
@@ -2775,7 +3003,8 @@ fn fire_at(o: &Options, near: (f64, f64), shots: usize, radius: f64, reached: &A
         let all = actors(&process, base).unwrap_or_default();
         let kept = locked.and_then(|id| all.iter().find(|(a, _)| *a == id).copied());
         let alive = |id: u32| !is_dead(&process, base, id);
-        let standing = kept.filter(|(id, _)| alive(*id)).or_else(|| nearest_standing(all, near, radius, player_now(&view), alive));
+        let standing =
+            kept.filter(|(id, _)| alive(*id)).or_else(|| nearest_standing(all, near, radius, player_now(&view), alive));
         // Nobody standing just now (all hit at once, or getting up): a look again shortly; the
         // step's until bounds it.
         let Some((id, target)) = standing else {
@@ -2805,17 +3034,21 @@ fn fire_at(o: &Options, near: (f64, f64), shots: usize, radius: f64, reached: &A
         let looked = turn(&step).unwrap_or_else(|e| e);
         aim_on(&o.run_dir)?;
         std::thread::sleep(Duration::from_millis(800)); // the lean coming out
-        // Leaned out, LT held: the reticle onto the head, then up to 3 rounds, one tap each (a
-        // press fires a single round), then back into cover.
+                                                        // Leaned out, LT held: the reticle onto the head, then up to 3 rounds, one tap each (a
+                                                        // press fires a single round), then back into cover.
         let mut aim = o.clone();
         aim.aim = true;
         let aimed = aim_within(&aim, &view, point, 0.3, 4, false).unwrap_or_else(|e| e);
         let rounds = (shots - fired).min(3);
-        let lines: Vec<String> = (0..rounds).map(|i| format!("at {:.2} trigger 1 1 hold 0.1", 0.35 * i as f64)).collect();
+        let lines: Vec<String> =
+            (0..rounds).map(|i| format!("at {:.2} trigger 1 1 hold 0.1", 0.35 * i as f64)).collect();
         send_lines(&o.run_dir, &lines.iter().map(String::as_str).collect::<Vec<_>>())?;
         fired += rounds;
         // Each lean on its own line: a failed step says nothing of where its rounds went.
-        eprintln!("    {rounds} at ({:.2}, {:.2}, {:.2}): looked {looked}; aimed {aimed}", target[0], target[1], target[2]);
+        eprintln!(
+            "    {rounds} at ({:.2}, {:.2}, {:.2}): looked {looked}; aimed {aimed}",
+            target[0], target[1], target[2]
+        );
         std::thread::sleep(Duration::from_millis(350 * rounds as u64 + 200));
         // Back into cover.
         aim_off(&o.run_dir)?;
@@ -2825,7 +3058,11 @@ fn fire_at(o: &Options, near: (f64, f64), shots: usize, radius: f64, reached: &A
     if fired == 0 {
         // Who there was instead: an until never met with nobody standing needs telling apart.
         let list = match actors(&process, base) {
-            Ok(all) => all.iter().map(|(_, p)| format!("({:.1}, {:.1}, {:.1})", p[0], p[1], p[2])).collect::<Vec<_>>().join(", "),
+            Ok(all) => all
+                .iter()
+                .map(|(_, p)| format!("({:.1}, {:.1}, {:.1})", p[0], p[1], p[2]))
+                .collect::<Vec<_>>()
+                .join(", "),
             Err(e) => format!("not read ({e})"),
         };
         return Ok(format!("0 shots: nobody standing within {radius} m; characters {list}"));
@@ -2870,9 +3107,10 @@ impl<'a> View<'a> {
                 // passes the checks (a push read 90 degrees apart from layout 1, and
                 // both runs' fire-at swung off the enemy; it showed in neither run that killed
                 // it). The pointer paths read the same as each other.
-                let (fixed, paths): (Vec<&str>, Vec<&str>) = GRAW1_OBJECT_ALSO.iter().partition(|p| !p.starts_with('['));
-                let mut l: Vec<(String, u64, u64)> = paths.iter()
-                    .map(|p| (p.to_string(), PLAYER_OFFSET, CAMERA_MATRIX_OFFSET)).collect();
+                let (fixed, paths): (Vec<&str>, Vec<&str>) =
+                    GRAW1_OBJECT_ALSO.iter().partition(|p| !p.starts_with('['));
+                let mut l: Vec<(String, u64, u64)> =
+                    paths.iter().map(|p| (p.to_string(), PLAYER_OFFSET, CAMERA_MATRIX_OFFSET)).collect();
                 l.push((GRAW1_OBJECT_2.into(), PLAYER_OFFSET_2, CAMERA_MATRIX_OFFSET_2));
                 l.extend(fixed.iter().map(|p| (p.to_string(), PLAYER_OFFSET, CAMERA_MATRIX_OFFSET)));
                 let fixed_from = l.len() - fixed.len();
@@ -3029,25 +3267,38 @@ fn goto(o: &Options) -> Result<String, String> {
         let (across, forward, turn, distance) = steer(p, s.heading, target);
         if distance <= radius {
             release()?;
-            return Ok(format!("{:.1} s: at ({:.2}, {:.2}), {distance:.2} m from the point",
-                              clock.elapsed().as_secs_f64(), p.0, p.1));
+            return Ok(format!(
+                "{:.1} s: at ({:.2}, {:.2}), {distance:.2} m from the point",
+                clock.elapsed().as_secs_f64(),
+                p.0,
+                p.1
+            ));
         }
         if distance < last_progress.1 - 0.3 {
             last_progress = (Instant::now(), distance);
         } else if last_progress.0.elapsed() >= Duration::from_secs(4) {
-            return Err(and_let_go(format!("stuck at ({:.2}, {:.2}), {distance:.2} m from the point", p.0, p.1), release()));
+            return Err(and_let_go(
+                format!("stuck at ({:.2}, {:.2}), {distance:.2} m from the point", p.0, p.1),
+                release(),
+            ));
         }
         if clock.elapsed() >= Duration::from_secs(o.timeout) {
-            return Err(and_let_go(format!("not there in {} s: at ({:.2}, {:.2}), {distance:.2} m away", o.timeout, p.0, p.1), release()));
+            return Err(and_let_go(
+                format!("not there in {} s: at ({:.2}, {:.2}), {distance:.2} m away", o.timeout, p.0, p.1),
+                release(),
+            ));
         }
         // Both sticks held, as a person holds them, and moved only when the push changes by a
         // twentieth (rounded, so a walk isn't a stream of new lines).
         let push = [across, forward, turn].map(|v| (v * 20.0).round() / 20.0);
         if held != push || (push != [0.0; 3] && sent_at.elapsed() >= Duration::from_secs(20)) {
-            send_lines(&o.run_dir, &["release left+right", &format!("stick {:.2} {:.2} {:.2} 0 hold 30", push[0], push[1], push[2])])
-                .inspect_err(|_| {
-                    let _ = send(&o.run_dir, "release left+right"); // the earlier hold: tried
-                })?;
+            send_lines(
+                &o.run_dir,
+                &["release left+right", &format!("stick {:.2} {:.2} {:.2} 0 hold 30", push[0], push[1], push[2])],
+            )
+            .inspect_err(|_| {
+                let _ = send(&o.run_dir, "release left+right"); // the earlier hold: tried
+            })?;
             sent_at = Instant::now();
             held = push;
         }
@@ -3061,10 +3312,17 @@ fn look(o: &Options) -> Result<String, String> {
     let view = View::new(&process, base, o);
     // Every layout that reads, one line each: they are different cameras (layout 1 aimed
     // 2 degrees off layout 0's aim at the same enemy), so they are compared side by side.
-    let lines: Vec<String> = view.layouts.iter().enumerate()
+    let lines: Vec<String> = view
+        .layouts
+        .iter()
+        .enumerate()
         .filter_map(|(i, (path, player, camera))| view.read_at(path, *player, *camera).map(|s| (i, s)))
-        .map(|(i, s)| format!("player {:.2} {:.2} {:.2}  camera {:.2} {:.2} {:.2}  heading {:.1}  pitch {:.1}  (layout {i})",
-                              s.player[0], s.player[1], s.player[2], s.camera[0], s.camera[1], s.camera[2], s.heading, s.pitch))
+        .map(|(i, s)| {
+            format!(
+                "player {:.2} {:.2} {:.2}  camera {:.2} {:.2} {:.2}  heading {:.1}  pitch {:.1}  (layout {i})",
+                s.player[0], s.player[1], s.player[2], s.camera[0], s.camera[1], s.camera[2], s.heading, s.pitch
+            )
+        })
         .collect();
     if lines.is_empty() {
         return Err("the player or the view cannot be read".into());
@@ -3083,8 +3341,15 @@ fn views(o: &Options) -> Result<String, String> {
     if people.is_empty() {
         return Err("no characters in the list".into());
     }
-    let mut lines = vec![format!("{} characters: {}", people.len(),
-        people.iter().map(|(a, p)| format!("0x{a:08X} ({:.1}, {:.1}, {:.1})", p[0], p[1], p[2])).collect::<Vec<_>>().join(", "))];
+    let mut lines = vec![format!(
+        "{} characters: {}",
+        people.len(),
+        people
+            .iter()
+            .map(|(a, p)| format!("0x{a:08X} ({:.1}, {:.1}, {:.1})", p[0], p[1], p[2]))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )];
     let mut hits = 0;
     // The last 14 floats of the read before, and where they end: a matrix across two reads is found
     // when they meet (its starts there had too few floats to be tried before).
@@ -3094,10 +3359,15 @@ fn views(o: &Options) -> Result<String, String> {
         let at = from - 4 * f.len() as u64;
         f.extend(chunk.as_chunks::<4>().0.iter().map(|b| f32::from_be_bytes(*b)));
         carry = (f[f.len().saturating_sub(14)..].to_vec(), from + chunk.len() as u64);
-        for i in 0..(f.len() + 1).saturating_sub(15) { // the last start that has 15 floats
+        for i in 0..(f.len() + 1).saturating_sub(15) {
+            // the last start that has 15 floats
             // The position first: it rules out nearly everything.
             let (x, y, z) = (f[i + 12] as f64, f[i + 13] as f64, f[i + 14] as f64);
-            let Some((who, _)) = people.iter().find(|(_, p)| (p[0] - x).hypot(p[1] - y) < 4.0 && (p[2] - z).abs() < 4.0) else { continue };
+            let Some((who, _)) =
+                people.iter().find(|(_, p)| (p[0] - x).hypot(p[1] - y) < 4.0 && (p[2] - z).abs() < 4.0)
+            else {
+                continue;
+            };
             let m: Vec<f64> = f[i..i + 15].iter().map(|&v| v as f64).collect();
             let (c0, c1) = ([m[0], m[1], m[2]], [m[4], m[5], m[6]]); // the side and forward rows (View::read_at)
             let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -3105,7 +3375,10 @@ fn views(o: &Options) -> Result<String, String> {
                 hits += 1;
                 if hits <= 40 {
                     let heading = m[5].atan2(m[4]).to_degrees();
-                    lines.push(format!("0x{:08X} at ({x:.2}, {y:.2}, {z:.2}) near 0x{who:08X}, heading {heading:.1}", at + 4 * i as u64));
+                    lines.push(format!(
+                        "0x{:08X} at ({x:.2}, {y:.2}, {z:.2}) near 0x{who:08X}, heading {heading:.1}",
+                        at + 4 * i as u64
+                    ));
                 }
             }
         }
@@ -3150,7 +3423,10 @@ fn turn(o: &Options) -> Result<String, String> {
             if unreadable_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(3)
                 || clock.elapsed() >= Duration::from_secs(o.timeout)
             {
-                return Err(and_let_go("the player or the view cannot be read".into(), stop_stick(&o.run_dir, "right")));
+                return Err(and_let_go(
+                    "the player or the view cannot be read".into(),
+                    stop_stick(&o.run_dir, "right"),
+                ));
             }
             std::thread::sleep(Duration::from_millis(30));
             continue;
@@ -3162,7 +3438,15 @@ fn turn(o: &Options) -> Result<String, String> {
             yaw_best = (Instant::now(), error.abs());
         }
         let stalled = yaw_best.0.elapsed();
-        let floor = if !o.push_harder { 0.0 } else if stalled >= Duration::from_millis(1400) { 1.0 } else if stalled >= Duration::from_millis(700) { 0.8 } else { 0.0 };
+        let floor = if !o.push_harder {
+            0.0
+        } else if stalled >= Duration::from_millis(1400) {
+            1.0
+        } else if stalled >= Duration::from_millis(700) {
+            0.8
+        } else {
+            0.0
+        };
         let across = if across.abs() < floor { floor * across.signum() } else { across };
         let across = if error.abs() <= tolerance { 0.0 } else { across };
         // Pitch: the stick that way moves the reading towards the pitch asked for.
@@ -3180,7 +3464,15 @@ fn turn(o: &Options) -> Result<String, String> {
                 }
                 // Scoped, 0.8 for 0.4 s moved it only 0.4 degrees: 0.8, then full.
                 let stalled = pitch_best.0.elapsed();
-                let floor = if !o.push_harder { 0.0 } else if stalled >= Duration::from_millis(1400) { 1.0 } else if stalled >= Duration::from_millis(700) { 0.8 } else { 0.0 };
+                let floor = if !o.push_harder {
+                    0.0
+                } else if stalled >= Duration::from_millis(1400) {
+                    1.0
+                } else if stalled >= Duration::from_millis(700) {
+                    0.8
+                } else {
+                    0.0
+                };
                 let stick = if stick.abs() < floor { floor * stick.signum() } else { stick };
                 (e, if e.abs() <= tolerance { 0.0 } else { -stick })
             }
@@ -3198,12 +3490,19 @@ fn turn(o: &Options) -> Result<String, String> {
         settling = false;
         if across == 0.0 && up == 0.0 {
             stop_stick(&o.run_dir, "right")?;
-            return Ok(format!("{:.1} s: heading {:.1}, pitch {:.1} (layout {})", clock.elapsed().as_secs_f64(), s.heading, s.pitch,
-                              s.source));
+            return Ok(format!(
+                "{:.1} s: heading {:.1}, pitch {:.1} (layout {})",
+                clock.elapsed().as_secs_f64(),
+                s.heading,
+                s.pitch,
+                s.source
+            ));
         }
         if clock.elapsed() >= Duration::from_secs(o.timeout) {
-            let failed = format!("heading {:.1} (off {error:.1}), pitch {:.1} (off {pitch_error:.1}, layout {}) after {} s",
-                                 s.heading, s.pitch, s.source, o.timeout);
+            let failed = format!(
+                "heading {:.1} (off {error:.1}), pitch {:.1} (off {pitch_error:.1}, layout {}) after {} s",
+                s.heading, s.pitch, s.source, o.timeout
+            );
             return Err(and_let_go(failed, stop_stick(&o.run_dir, "right")));
         }
         // Held, as a person holds it: a new line only when the push changes.
@@ -3280,7 +3579,10 @@ pub fn parse_plan(text: &str) -> Result<Vec<Step>, String> {
     for (n, line) in text.lines().enumerate() {
         // A comment starts at a # that begins the line or follows a space: one inside a word (a
         // pattern such as Press#1) is kept.
-        let cut = line.char_indices().find(|&(i, c)| c == '#' && (i == 0 || line[..i].ends_with(char::is_whitespace))).map_or(line.len(), |(i, _)| i);
+        let cut = line
+            .char_indices()
+            .find(|&(i, c)| c == '#' && (i == 0 || line[..i].ends_with(char::is_whitespace)))
+            .map_or(line.len(), |(i, _)| i);
         let line = line[..cut].trim();
         if line.is_empty() {
             continue;
@@ -3315,9 +3617,11 @@ pub fn parse_plan(text: &str) -> Result<Vec<Step>, String> {
         let count = |a: &String| a.parse::<u32>().is_ok_and(|c| c >= 1);
         let numbers = |least: usize, most: usize| {
             let args = &action[1..];
-            (args.len() >= least && args.len() <= most && args.iter().all(|a| a.parse::<f64>().is_ok_and(f64::is_finite)))
-                .then_some(())
-                .ok_or(format!("line {}: {} takes {least} to {most} numbers", n + 1, action[0]))
+            (args.len() >= least
+                && args.len() <= most
+                && args.iter().all(|a| a.parse::<f64>().is_ok_and(f64::is_finite)))
+            .then_some(())
+            .ok_or(format!("line {}: {} takes {least} to {most} numbers", n + 1, action[0]))
         };
         match action.first().map(String::as_str) {
             Some("goto") => numbers(2, 3)?,
@@ -3325,30 +3629,68 @@ pub fn parse_plan(text: &str) -> Result<Vec<Step>, String> {
             Some("aim") => numbers(2, 2)?,
             Some("lean-toward") => numbers(2, 2)?,
             Some("aim-at") => numbers(3, 3)?,
-            Some("fire-at") => numbers(3, 4).and_then(|()| count(&action[3]).then_some(()).ok_or(format!("line {}: fire-at takes X Y, a whole count of 1 or more and a radius", n + 1)))?,
-            Some("fire") if action.len() == 6 && action[2] == "at" && count(&action[1]) && action[3..].iter().all(|a| a.parse::<f64>().is_ok_and(f64::is_finite)) => {}
-            Some("fire") => numbers(1, 3).and_then(|()| (count(&action[1]) && action.len() != 3).then_some(()).ok_or(format!("line {}: fire takes a whole count of 1 or more, then a heading and pitch, `at X Y Z` or nothing", n + 1)))?,
+            Some("fire-at") => numbers(3, 4).and_then(|()| {
+                count(&action[3])
+                    .then_some(())
+                    .ok_or(format!("line {}: fire-at takes X Y, a whole count of 1 or more and a radius", n + 1))
+            })?,
+            Some("fire")
+                if action.len() == 6
+                    && action[2] == "at"
+                    && count(&action[1])
+                    && action[3..].iter().all(|a| a.parse::<f64>().is_ok_and(f64::is_finite)) => {}
+            Some("fire") => numbers(1, 3).and_then(|()| {
+                (count(&action[1]) && action.len() != 3).then_some(()).ok_or(format!(
+                    "line {}: fire takes a whole count of 1 or more, then a heading and pitch, `at X Y Z` or nothing",
+                    n + 1
+                ))
+            })?,
             Some("press") if pad_lines(&action[1..].join(" ")) => {}
-            Some("repeat") if until.is_some() && action.len() > 2 && action[1].parse::<f64>().is_ok_and(|s| (0.2..=10.0).contains(&s)) && pad_lines(&action[2..].join(" ")) => {}
+            Some("repeat")
+                if until.is_some()
+                    && action.len() > 2
+                    && action[1].parse::<f64>().is_ok_and(|s| (0.2..=10.0).contains(&s))
+                    && pad_lines(&action[2..].join(" ")) => {}
             Some("watch") if action.len() == 2 && until.is_none() && unless.is_none() => {
                 Pattern::new(&action[1]).map_err(|e| format!("line {}: {e}", n + 1))?;
             }
             Some("kit-menu" | "rocket") if action.len() == 1 => {}
             // The time a push, if given: more than 0 and at most 30 s (the driver drops a negative hold).
-            Some("walk") if until.is_some() => numbers(2, 3).and_then(|()| action.get(3).is_none_or(|s| s.parse::<f64>().is_ok_and(|s| s > 0.0 && s <= 30.0)).then_some(()).ok_or(format!("line {}: walk takes X Y and a time of more than 0 to 30 s", n + 1)))?,
+            Some("walk") if until.is_some() => numbers(2, 3).and_then(|()| {
+                action
+                    .get(3)
+                    .is_none_or(|s| s.parse::<f64>().is_ok_and(|s| s > 0.0 && s <= 30.0))
+                    .then_some(())
+                    .ok_or(format!("line {}: walk takes X Y and a time of more than 0 to 30 s", n + 1))
+            })?,
             Some("cover-exit" | "take-cover") if action.len() == 1 => {}
             Some("switch-to") if action.len() == 2 && ["zeus", "grenade", "rifle"].contains(&action[1].as_str()) => {}
-            Some("choose") if action.len() == 4 && ["A", "B"].contains(&action[1].as_str()) && ["UP", "DOWN"].contains(&action[2].as_str()) => {}
-            Some("prompt") if (2..=3).contains(&action.len()) && action.get(2).is_none_or(|s| s.parse::<u64>().is_ok_and(|s| (1..=300).contains(&s))) => {
+            Some("choose")
+                if action.len() == 4
+                    && ["A", "B"].contains(&action[1].as_str())
+                    && ["UP", "DOWN"].contains(&action[2].as_str()) => {}
+            Some("prompt")
+                if (2..=3).contains(&action.len())
+                    && action.get(2).is_none_or(|s| s.parse::<u64>().is_ok_and(|s| (1..=300).contains(&s))) =>
+            {
                 Pattern::new(&action[1]).map_err(|e| format!("line {}: {e}", n + 1))?;
             }
-            Some("map-onto") if action.len() == 1 || (action.len() == 3 && action[1..].iter().all(|a| a.parse::<f64>().is_ok_and(f64::is_finite))) => {}
-            Some("shot" | "dump-actors") if action.len() == 2 && action[1].chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => {}
+            Some("map-onto")
+                if action.len() == 1
+                    || (action.len() == 3
+                        && action[1..].iter().all(|a| a.parse::<f64>().is_ok_and(f64::is_finite))) => {}
+            Some("shot" | "dump-actors")
+                if action.len() == 2 && action[1].chars().all(|c| c.is_ascii_alphanumeric() || c == '-') => {}
             Some("order-at") => numbers(2, 3)?,
             Some("heal-near") => numbers(2, 3)?,
             Some("order-heal") => numbers(2, 3)?,
             Some("to-square") if action.len() == 1 && until.is_some() => {}
-            Some("settle") => numbers(1, 1).and_then(|()| (0.0..=5.0).contains(&action[1].parse::<f64>().unwrap_or(9.0)).then_some(()).ok_or(format!("line {}: settle is 0 to 5 s (for animations)", n + 1)))?,
+            Some("settle") => numbers(1, 1).and_then(|()| {
+                (0.0..=5.0)
+                    .contains(&action[1].parse::<f64>().unwrap_or(9.0))
+                    .then_some(())
+                    .ok_or(format!("line {}: settle is 0 to 5 s (for animations)", n + 1))
+            })?,
             Some("wait") if action.len() == 1 && until.is_some() => {}
             _ => return Err(format!("line {}: not a step: {line}", n + 1)),
         }
@@ -3356,7 +3698,9 @@ pub fn parse_plan(text: &str) -> Result<Vec<Step>, String> {
     }
     // A watch no later until takes up would run to the plan's end for nothing: a misspelt state.
     for (i, step) in steps.iter().enumerate() {
-        if step.action[0] == "watch" && !steps[i + 1..].iter().any(|s| s.until.as_ref().is_some_and(|(state, _)| *state == step.action[1])) {
+        if step.action[0] == "watch"
+            && !steps[i + 1..].iter().any(|s| s.until.as_ref().is_some_and(|(state, _)| *state == step.action[1]))
+        {
             return Err(format!("watch {}: no later step waits until it", step.action[1]));
         }
     }
@@ -3371,10 +3715,12 @@ fn take_cover(o: &Options) -> Result<String, String> {
     let view = View::new(&process, base, o);
     let read = || {
         (0..30)
-            .find_map(|_| view.read().or_else(|| {
-                std::thread::sleep(Duration::from_millis(30));
-                None
-            }))
+            .find_map(|_| {
+                view.read().or_else(|| {
+                    std::thread::sleep(Duration::from_millis(30));
+                    None
+                })
+            })
             .ok_or("the player or the view cannot be read".to_string())
     };
     let before = read()?.player;
@@ -3388,7 +3734,10 @@ fn take_cover(o: &Options) -> Result<String, String> {
     let window = win::main_window(id).ok_or("the game has no window to capture")?;
     let (width, height, rgb) = frame(&o.run_dir, window)?;
     if drop < 0.08 && !cover_icon(width, height, &rgb) {
-        return Err(format!("no cover taken: at ({:.2}, {:.2}), height {:.2} (was {:.2})", after[0], after[1], after[2], before[2]));
+        return Err(format!(
+            "no cover taken: at ({:.2}, {:.2}), height {:.2} (was {:.2})",
+            after[0], after[1], after[2], before[2]
+        ));
     }
     Ok(format!("in cover at ({:.2}, {:.2}), height {:.2}", after[0], after[1], after[2]))
 }
@@ -3403,7 +3752,8 @@ fn lean_toward(o: &Options, target: (f64, f64)) -> Result<String, String> {
     let (process, base) = sight(o)?;
     let view = View::new(&process, base, o);
     let read = || -> Result<Sight, String> {
-        for _ in 0..100 { // 3 s, as in aim_within
+        for _ in 0..100 {
+            // 3 s, as in aim_within
             if let Some(s) = view.read() {
                 return Ok(s);
             }
@@ -3470,8 +3820,10 @@ fn lean_toward(o: &Options, target: (f64, f64)) -> Result<String, String> {
         if along > furthest + 0.03 {
             (furthest, since) = (along, Instant::now());
         } else if since.elapsed() >= Duration::from_millis(1500) {
-            break Ok(format!("RB {swaps}x (shift {size:.2} m), at the edge ({:.2}, {:.2}), {furthest:.2} m along",
-                             now.player[0], now.player[1]));
+            break Ok(format!(
+                "RB {swaps}x (shift {size:.2} m), at the edge ({:.2}, {:.2}), {furthest:.2} m along",
+                now.player[0], now.player[1]
+            ));
         }
         if clock.elapsed() >= Duration::from_secs(10) {
             break Err(format!("still moving after 10 s (at {:.2}, {:.2})", now.player[0], now.player[1]));
@@ -3530,7 +3882,8 @@ fn record(o: &Options) -> Result<String, String> {
             Ok(())
         })
     };
-    let (mut last, mut last_at, mut last_scan) = (None::<([f64; 3], Option<(f64, f64)>)>, Duration::ZERO, Duration::ZERO);
+    let (mut last, mut last_at, mut last_scan) =
+        (None::<([f64; 3], Option<(f64, f64)>)>, Duration::ZERO, Duration::ZERO);
     let mut last_others: Vec<[f64; 3]> = Vec::new();
     while process.running() && clock.elapsed() < Duration::from_secs(o.timeout) {
         let now = clock.elapsed();
@@ -3543,13 +3896,21 @@ fn record(o: &Options) -> Result<String, String> {
                 (player[0] - p[0]).hypot(player[1] - p[1]) > 0.3
                     || (player[2] - p[2]).abs() > 0.1
                     || match (look, l) {
-                        (Some(a), Some(b)) => ((a.0 - b.0 + 540.0).rem_euclid(360.0) - 180.0).abs() > 5.0 || (a.1 - b.1).abs() > 3.0,
+                        (Some(a), Some(b)) => {
+                            ((a.0 - b.0 + 540.0).rem_euclid(360.0) - 180.0).abs() > 5.0 || (a.1 - b.1).abs() > 3.0
+                        }
                         (a, b) => a.is_some() != b.is_some(),
                     }
             });
             if changed || now - last_at >= Duration::from_secs(2) {
                 let view_text = look.map(|(h, p)| format!("  heading {h:.1} pitch {p:.1}")).unwrap_or_default();
-                log(format!("{:7.2} at {:.2} {:.2} {:.2}{view_text}", now.as_secs_f64(), player[0], player[1], player[2]));
+                log(format!(
+                    "{:7.2} at {:.2} {:.2} {:.2}{view_text}",
+                    now.as_secs_f64(),
+                    player[0],
+                    player[1],
+                    player[2]
+                ));
                 (last, last_at) = (Some((player, look)), now);
             }
         }
@@ -3557,9 +3918,13 @@ fn record(o: &Options) -> Result<String, String> {
             last_scan = now;
             let others: Vec<[f64; 3]> = characters.iter().skip(1).map(|&(_, p)| p).collect();
             let moved = others.len() != last_others.len()
-                || others.iter().zip(&last_others).any(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 0.5 || (a[2] - b[2]).abs() > 0.3);
+                || others
+                    .iter()
+                    .zip(&last_others)
+                    .any(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) > 0.5 || (a[2] - b[2]).abs() > 0.3);
             if moved {
-                let list: Vec<String> = others.iter().map(|p| format!("({:.1} {:.1} {:.1})", p[0], p[1], p[2])).collect();
+                let list: Vec<String> =
+                    others.iter().map(|p| format!("({:.1} {:.1} {:.1})", p[0], p[1], p[2])).collect();
                 log(format!("{:7.2} others {}", now.as_secs_f64(), list.join(" ")));
                 last_others = others;
             }
@@ -3633,27 +3998,37 @@ fn run_action(o: &Options, action: &[String], reached: &AtomicBool) -> Result<St
                     let point = [f(3).unwrap_or(0.0), f(4).unwrap_or(0.0), f(5).unwrap_or(0.0) + nudge];
                     aim_off(&o.run_dir)?;
                     std::thread::sleep(Duration::from_millis(300));
-                    let s = (0..100).find_map(|_| view.read().or_else(|| {
-                        std::thread::sleep(Duration::from_millis(30));
-                        None
-                    })).ok_or("the player or the view cannot be read")?;
+                    let s = (0..100)
+                        .find_map(|_| {
+                            view.read().or_else(|| {
+                                std::thread::sleep(Duration::from_millis(30));
+                                None
+                            })
+                        })
+                        .ok_or("the player or the view cannot be read")?;
                     let (dx, dy, dz) = (point[0] - s.camera[0], point[1] - s.camera[1], point[2] - s.camera[2]);
                     let mut aim = o.clone();
-                    (aim.yaw, aim.pitch, aim.tolerance, aim.aim, aim.timeout) =
-                        (Some(dy.atan2(dx).to_degrees()), Some(dz.atan2(dx.hypot(dy)).to_degrees()), Some(0.3), false, 20);
+                    (aim.yaw, aim.pitch, aim.tolerance, aim.aim, aim.timeout) = (
+                        Some(dy.atan2(dx).to_degrees()),
+                        Some(dz.atan2(dx.hypot(dy)).to_degrees()),
+                        Some(0.3),
+                        false,
+                        20,
+                    );
                     let aimed = turn(&aim).unwrap_or_else(|e| e);
                     if reached.load(Ordering::SeqCst) {
                         break;
                     }
                     aim_on(&o.run_dir)?;
                     std::thread::sleep(Duration::from_millis(600)); // steadying
-                    // Steadied, the reticle onto the crate exactly (it still moves with LT held).
+                                                                    // Steadied, the reticle onto the crate exactly (it still moves with LT held).
                     let mut fine = o.clone();
                     fine.aim = true;
                     let steady = aim_within(&fine, &view, point, 0.2, 4, false).unwrap_or_else(|e| e);
                     // 3 rounds a lean, as fire-at, then LT let go.
                     let rounds = (shots - shot).min(3);
-                    let lines: Vec<String> = (0..rounds).map(|i| format!("at {:.2} trigger 1 1 hold 0.1", 0.35 * i as f64)).collect();
+                    let lines: Vec<String> =
+                        (0..rounds).map(|i| format!("at {:.2} trigger 1 1 hold 0.1", 0.35 * i as f64)).collect();
                     send_lines(&o.run_dir, &lines.iter().map(String::as_str).collect::<Vec<_>>())?;
                     eprintln!("    shots {}-{}: {aimed}; steadied {steady}", shot + 1, shot + rounds);
                     std::thread::sleep(Duration::from_millis(350 * rounds as u64 + 200));
@@ -3703,7 +4078,11 @@ fn run_action(o: &Options, action: &[String], reached: &AtomicBool) -> Result<St
             let clock = Instant::now();
             let entered = until(secs, &|| reached.load(Ordering::SeqCst));
             send(&o.run_dir, "release left")?;
-            Ok(if entered { format!("let go {:.1} s in, as the state entered", clock.elapsed().as_secs_f64()) } else { format!("walked {secs} s") })
+            Ok(if entered {
+                format!("let go {:.1} s in, as the state entered", clock.elapsed().as_secs_f64())
+            } else {
+                format!("walked {secs} s")
+            })
         }
         "map-onto" => {
             let at = |i: usize| action.get(i).and_then(|a| a.parse::<f64>().ok()).unwrap_or(0.0);
@@ -3736,7 +4115,13 @@ fn run_action(o: &Options, action: &[String], reached: &AtomicBool) -> Result<St
             Ok(format!("sent {sent}x: {line}"))
         }
         "lean-toward" => lean_toward(o, (f(1).unwrap_or(0.0), f(2).unwrap_or(0.0))),
-        "fire-at" => fire_at(o, (f(1).unwrap_or(0.0), f(2).unwrap_or(0.0)), f(3).unwrap_or(1.0) as usize, f(4).unwrap_or(6.0), reached),
+        "fire-at" => fire_at(
+            o,
+            (f(1).unwrap_or(0.0), f(2).unwrap_or(0.0)),
+            f(3).unwrap_or(1.0) as usize,
+            f(4).unwrap_or(6.0),
+            reached,
+        ),
         "settle" => {
             // A moment for an animation (a side switch in cover), not a stand-in for a state.
             std::thread::sleep(Duration::from_secs_f64(f(1).unwrap_or(0.0)));
@@ -3795,12 +4180,20 @@ fn plan(o: &Options) -> Result<String, String> {
             let n = i + 1;
             // As if it had been tried and missed: what its until waits for is left to the steps after.
             if o.skip.contains(&n) {
-                println!("{:6.1} s  step {n}: {}  skipped: --skip", clock.elapsed().as_secs_f64(), step.action.join(" "));
+                println!(
+                    "{:6.1} s  step {n}: {}  skipped: --skip",
+                    clock.elapsed().as_secs_f64(),
+                    step.action.join(" ")
+                );
                 continue;
             }
             if let Some(state) = &step.unless {
                 if state_entered(o, state).map_err(|e| step_failed(o, n, &step.action, &e))? {
-                    println!("{:6.1} s  step {n}: {}  skipped: {state} has entered", clock.elapsed().as_secs_f64(), step.action.join(" "));
+                    println!(
+                        "{:6.1} s  step {n}: {}  skipped: {state} has entered",
+                        clock.elapsed().as_secs_f64(),
+                        step.action.join(" ")
+                    );
                     continue;
                 }
             }
@@ -3812,9 +4205,18 @@ fn plan(o: &Options) -> Result<String, String> {
                 // ended otherwise (entered just after its first scan, or failed) is the until's to
                 // take up and tell.
                 if w.already.load(Ordering::SeqCst) {
-                    let said = w.handle.join().map_err(|_| "the wait failed".to_string())
-                        .and_then(|r| r).map_err(|e| step_failed(o, n, &step.action, &e))?;
-                    return Err(step_failed(o, n, &step.action, &format!("{} was entered before the watch", said.trim())));
+                    let said = w
+                        .handle
+                        .join()
+                        .map_err(|_| "the wait failed".to_string())
+                        .and_then(|r| r)
+                        .map_err(|e| step_failed(o, n, &step.action, &e))?;
+                    return Err(step_failed(
+                        o,
+                        n,
+                        &step.action,
+                        &format!("{} was entered before the watch", said.trim()),
+                    ));
                 }
                 if let Some(old) = watches.insert(state.clone(), w) {
                     old.cancel.store(true, Ordering::SeqCst);
@@ -3841,7 +4243,9 @@ fn plan(o: &Options) -> Result<String, String> {
             // A fallback (`unless S ... until S`) whose state entered after the unless looked and
             // before the wait's first scan: done, as if the unless had seen it, not a failure.
             let entered_meanwhile = match (&waiter, &step.unless, &step.until) {
-                (Some((w, false)), Some(unless), Some((state, _))) => unless == state && w.already.load(Ordering::SeqCst),
+                (Some((w, false)), Some(unless), Some((state, _))) => {
+                    unless == state && w.already.load(Ordering::SeqCst)
+                }
                 _ => false,
             };
             if entered_meanwhile {
@@ -3850,7 +4254,11 @@ fn plan(o: &Options) -> Result<String, String> {
                     retired.push(w); // waited for at the plan's end with the others
                 }
                 let state = step.unless.as_deref().unwrap_or_default();
-                println!("{:6.1} s  step {n}: {}  skipped: {state} has entered", clock.elapsed().as_secs_f64(), step.action.join(" "));
+                println!(
+                    "{:6.1} s  step {n}: {}  skipped: {state} has entered",
+                    clock.elapsed().as_secs_f64(),
+                    step.action.join(" ")
+                );
                 continue;
             }
             let acted = run_action(o, &step.action, reached);
@@ -3866,7 +4274,8 @@ fn plan(o: &Options) -> Result<String, String> {
             // Presses the step queued for later (`at T` lines of a press ended early by its until)
             // are dropped: they belonged to this step, not the next.
             let cancelled = send(&o.run_dir, "cancel");
-            let acted = acted.and_then(|a| cancelled.map(|_| a).map_err(|e| format!("queued presses not dropped: {e}")));
+            let acted =
+                acted.and_then(|a| cancelled.map(|_| a).map_err(|e| format!("queued presses not dropped: {e}")));
             // A failed action: its wait is called off (it ends at its next look, within 100 ms), not
             // left scanning the game's memory while the failure is captured, and is waited for at
             // the plan's end with the others.
@@ -3908,7 +4317,12 @@ fn plan(o: &Options) -> Result<String, String> {
                 None => Ok(a),
             });
             match done {
-                Ok(said) => println!("{:6.1} s  step {n}: {}  {}", clock.elapsed().as_secs_f64(), step.action.join(" "), said.trim()),
+                Ok(said) => println!(
+                    "{:6.1} s  step {n}: {}  {}",
+                    clock.elapsed().as_secs_f64(),
+                    step.action.join(" "),
+                    said.trim()
+                ),
                 Err(e) => return Err(step_failed(o, n, &step.action, &e)),
             }
         }
@@ -3964,7 +4378,8 @@ impl StateWatch {
     /// Until its first full scan is done (or it ended), `limit` at most.
     fn scanned_within(&self, limit: Duration) {
         let started = Instant::now();
-        while !self.scanned.load(Ordering::SeqCst) && !self.finished.load(Ordering::SeqCst) && started.elapsed() < limit {
+        while !self.scanned.load(Ordering::SeqCst) && !self.finished.load(Ordering::SeqCst) && started.elapsed() < limit
+        {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -4043,11 +4458,18 @@ fn front_end(o: &Options) -> Result<FrontEnd, String> {
     // One label normally (its text changed for each menu). Labels with different titles at once
     // can't be told apart (the front end's nodes don't show which is on screen): not read, and the
     // caller waits on, rather than a guess. `live menu` lists them all.
-    let titles: Vec<(u64, String)> = labels.iter().filter_map(|&a| Some((a, text(a + 0x44)?))).filter(|(_, t)| MENU_TITLES.contains(&t.as_str())).collect();
+    let titles: Vec<(u64, String)> = labels
+        .iter()
+        .filter_map(|&a| Some((a, text(a + 0x44)?)))
+        .filter(|(_, t)| MENU_TITLES.contains(&t.as_str()))
+        .collect();
     let title = titles.first().map(|(_, t)| t.clone()).filter(|first| titles.iter().all(|(_, t)| t == first));
     let picked = buttons
         .iter()
-        .filter(|&&a| read(a + 0x50, 4).is_some_and(|w| u32::from_be_bytes([w[0], w[1], w[2], w[3]]) & BUTTON_PICKED == BUTTON_PICKED))
+        .filter(|&&a| {
+            read(a + 0x50, 4)
+                .is_some_and(|w| u32::from_be_bytes([w[0], w[1], w[2], w[3]]) & BUTTON_PICKED == BUTTON_PICKED)
+        })
         .filter_map(|&a| text(a + 0x2C))
         .collect();
     Ok(FrontEnd { title, titles, picked })
@@ -4065,7 +4487,9 @@ enum StartScreen {
 impl StartScreen {
     fn shown(self, f: &FrontEnd) -> bool {
         match self {
-            StartScreen::CampaignMissions => f.title.as_deref() == Some("Campaign menu") && f.picked.iter().any(|p| p == "Missions"),
+            StartScreen::CampaignMissions => {
+                f.title.as_deref() == Some("Campaign menu") && f.picked.iter().any(|p| p == "Missions")
+            }
             StartScreen::MissionsList => f.title.as_deref() == Some("Missions"),
         }
     }
@@ -4182,7 +4606,11 @@ fn gui_nodes(o: &Options) -> Result<String, String> {
         .map(|&(at, id, item, flags)| {
             let vtable = read(item, 4).map_or(0, |w| u32::from_be_bytes([w[0], w[1], w[2], w[3]]));
             let text = (vtable == GUI_LABEL)
-                .then(|| read(item + 0x44, 0x18).and_then(|h| h.try_into().ok()).and_then(|h: [u8; 0x18]| wide_string(&h, |p, n| read(p as u64, n))))
+                .then(|| {
+                    read(item + 0x44, 0x18)
+                        .and_then(|h| h.try_into().ok())
+                        .and_then(|h: [u8; 0x18]| wide_string(&h, |p, n| read(p as u64, n)))
+                })
                 .flatten()
                 .and_then(|t| printed_text(&t))
                 .map(|t| format!(": {t}"))
@@ -4301,7 +4729,12 @@ fn wait_screen(o: &Options, want: StartScreen, seconds: u64) -> Result<String, S
             return Ok(format!("{} after {:.1} s", want.name(), clock.elapsed().as_secs_f64()));
         }
         if clock.elapsed() >= Duration::from_secs(seconds) {
-            return Err(format!("no {} in {seconds} s: the title read {:?}, picked {:?}", want.name(), f.title, f.picked));
+            return Err(format!(
+                "no {} in {seconds} s: the title read {:?}, picked {:?}",
+                want.name(),
+                f.title,
+                f.picked
+            ));
         }
         std::thread::sleep(Duration::from_millis(500));
     }
@@ -4337,7 +4770,10 @@ fn playtest(o: &Options) -> Result<String, String> {
                     // The menu gone: the A was taken and the list is slow to come (slow frames
                     // make the reads slow too). Waited for longer, not pressed again.
                     Err(m) if screen_missed(&m) => {
-                        eprintln!("start: {} (A {tries}x, the menu gone first)", wait_screen(o, StartScreen::MissionsList, 30)?);
+                        eprintln!(
+                            "start: {} (A {tries}x, the menu gone first)",
+                            wait_screen(o, StartScreen::MissionsList, 30)?
+                        );
                         break;
                     }
                     Err(m) => return Err(m),
@@ -4361,7 +4797,9 @@ fn playtest(o: &Options) -> Result<String, String> {
             Ok(_) => {
                 send(&o.run_dir, "A hold 0.2")?;
             }
-            Err(e) if screen_missed(&e) => eprintln!("start: the Missions list gone before its A: Training started by the last retry"),
+            Err(e) if screen_missed(&e) => {
+                eprintln!("start: the Missions list gone before its A: Training started by the last retry")
+            }
             Err(e) => return Err(e),
         }
         plan(o)
@@ -4433,8 +4871,16 @@ mod tests {
     #[test]
     fn refuses_numbers_a_step_cant_use() {
         assert!(parse_plan("turn nan").is_err() && parse_plan("goto inf 1").is_err());
-        assert!(parse_plan("fire 2.5").is_err() && parse_plan("fire-at 1 2 1.5").is_err() && parse_plan("fire 2 at 1 2 inf").is_err());
-        assert!(parse_plan("fire 3").is_ok() && parse_plan("fire-at 1 2 3 6").is_ok() && parse_plan("fire 8 at -13.6 9.1 0.6").is_ok());
+        assert!(
+            parse_plan("fire 2.5").is_err()
+                && parse_plan("fire-at 1 2 1.5").is_err()
+                && parse_plan("fire 2 at 1 2 inf").is_err()
+        );
+        assert!(
+            parse_plan("fire 3").is_ok()
+                && parse_plan("fire-at 1 2 3 6").is_ok()
+                && parse_plan("fire 8 at -13.6 9.1 0.6").is_ok()
+        );
         assert_eq!(press_length("cancel"), 0.0);
         assert!(parse_plan("map-onto 0 nan").is_err() && parse_plan("map-onto 15 2").is_ok());
         assert!(parse_plan("walk 0 1 -2 until S 6").is_err() && parse_plan("walk 0 1 31 until S 6").is_err());
@@ -4474,7 +4920,11 @@ mod tests {
 
     #[test]
     fn tells_the_start_screens_from_the_front_end() {
-        let f = |title: Option<&str>, picked: &[&str]| FrontEnd { title: title.map(String::from), titles: Vec::new(), picked: picked.iter().map(|s| s.to_string()).collect() };
+        let f = |title: Option<&str>, picked: &[&str]| FrontEnd {
+            title: title.map(String::from),
+            titles: Vec::new(),
+            picked: picked.iter().map(|s| s.to_string()).collect(),
+        };
         assert!(StartScreen::CampaignMissions.shown(&f(Some("Campaign menu"), &["Missions"])));
         // Another button picked, or the Missions list up with the Campaign menu's buttons still in memory.
         assert!(!StartScreen::CampaignMissions.shown(&f(Some("Campaign menu"), &["Credits"])));
@@ -4502,14 +4952,32 @@ mod tests {
 
     #[test]
     fn parses_the_hud_steps() {
-        assert!(parse_plan("switch-to zeus").is_ok() && parse_plan("switch-to pistol").is_err() && parse_plan("switch-to").is_err());
+        assert!(
+            parse_plan("switch-to zeus").is_ok()
+                && parse_plan("switch-to pistol").is_err()
+                && parse_plan("switch-to").is_err()
+        );
         assert!(parse_plan("choose B DOWN gren until Smoke 30").is_ok() && parse_plan("choose A UP smoke").is_ok());
-        assert!(parse_plan("choose X UP smoke").is_err() && parse_plan("choose B LEFT smoke").is_err() && parse_plan("choose B UP").is_err());
+        assert!(
+            parse_plan("choose X UP smoke").is_err()
+                && parse_plan("choose B LEFT smoke").is_err()
+                && parse_plan("choose B UP").is_err()
+        );
         assert!(parse_plan("prompt then\\sselect 40").is_ok() && parse_plan("prompt Pull").is_ok());
-        assert!(parse_plan("prompt Pull 0").is_err() && parse_plan("prompt Pull x").is_err() && parse_plan("prompt a( 5").is_err());
-        assert!(parse_plan("map-onto").is_ok() && parse_plan("map-onto 15 2").is_ok() && parse_plan("map-onto 3").is_err());
+        assert!(
+            parse_plan("prompt Pull 0").is_err()
+                && parse_plan("prompt Pull x").is_err()
+                && parse_plan("prompt a( 5").is_err()
+        );
+        assert!(
+            parse_plan("map-onto").is_ok() && parse_plan("map-onto 15 2").is_ok() && parse_plan("map-onto 3").is_err()
+        );
         assert!(parse_plan("rocket upto Obj3_completed 12").is_ok() && parse_plan("rocket 2").is_err());
-        assert!(parse_plan("walk 0 1 3 until Enter_GT_Obj4 6").is_ok() && parse_plan("walk 0 1").is_err() && parse_plan("walk 0 until X 5").is_err());
+        assert!(
+            parse_plan("walk 0 1 3 until Enter_GT_Obj4 6").is_ok()
+                && parse_plan("walk 0 1").is_err()
+                && parse_plan("walk 0 until X 5").is_err()
+        );
         // A map picture drawn plainly: the label above and the distance below, the square, the X.
         let mut frame = vec![0u8; 1280 * 720 * 3];
         let fill = |f: &mut Vec<u8>, x0: usize, x1: usize, y0: usize, y1: usize, c: [u8; 3]| {
@@ -4581,13 +5049,21 @@ mod tests {
         assert!(parse_plan("to-square until APC_enters_crosscom 60").is_ok() && parse_plan("to-square").is_err());
         // Ordered: only the square, larger.
         let mut ordered = vec![0u8; 1280 * 720 * 3];
-        for (x0, x1, y0, y1) in [(896, 932, 348, 349), (896, 932, 383, 384), (896, 897, 348, 384), (931, 932, 348, 384)] {
+        for (x0, x1, y0, y1) in [(896, 932, 348, 349), (896, 932, 383, 384), (896, 897, 348, 384), (931, 932, 348, 384)]
+        {
             fill(&mut ordered, x0, x1, y0, y1, [240, 200, 40]); // an outline, as on screen (190 pixels in m1)
         }
         assert_eq!(map_marks(1280, 720, &ordered), Some(((914.0, 366.0), (896.0, 363.0))));
         assert!(parse_plan("heal-near 46.8 92.6 8").is_ok() && parse_plan("heal-near 1").is_err());
         // The teammate's positions, a dead enemy in the list with his own, and the player's.
-        let mut found = vec![[49.21, 89.88, 0.50], [49.11, 89.27, 0.50], [49.38, 89.01, 0.62], [49.03, 88.68, 0.68], [49.08, 89.15, 0.84], [49.56, 89.6, 2.2]];
+        let mut found = vec![
+            [49.21, 89.88, 0.50],
+            [49.11, 89.27, 0.50],
+            [49.38, 89.01, 0.62],
+            [49.03, 88.68, 0.68],
+            [49.08, 89.15, 0.84],
+            [49.56, 89.6, 2.2],
+        ];
         found.extend([[46.8, 92.6, 0.6], [46.5, 92.3, 0.5], [46.9, 92.9, 0.7], [46.7, 92.4, 0.55]]);
         let lying = lying_clusters(&found, &[[46.8, 92.6, 0.6], [61.0, 87.9, 2.49]], [61.0, 87.9, 2.49], 0.49);
         let down = lying[0].0;
@@ -4598,7 +5074,15 @@ mod tests {
         let two = lying_clusters(&[found[..5].to_vec(), found[6..].to_vec()].concat(), &[], [61.0, 87.9, 2.49], 0.49);
         assert!(two.len() == 2 && two[0].1 == 5 && two[1].1 == 4, "{two:?}");
         // A standing teammate (feet and head within half a metre) and the player's own feet: neither.
-        let standing = [[66.7, 22.0, 0.5], [66.75, 22.05, 0.5], [66.7, 22.1, 0.52], [66.7, 22.05, 2.06], [61.0, 88.0, 0.5], [61.1, 87.9, 0.5], [60.9, 87.9, 0.5]];
+        let standing = [
+            [66.7, 22.0, 0.5],
+            [66.75, 22.05, 0.5],
+            [66.7, 22.1, 0.52],
+            [66.7, 22.05, 2.06],
+            [61.0, 88.0, 0.5],
+            [61.1, 87.9, 0.5],
+            [60.9, 87.9, 0.5],
+        ];
         assert!(lying_clusters(&standing, &[], [61.0, 87.9, 2.49], 0.49).is_empty());
         // Lying where the ground is 0.25 (by the squad): found with the feet there, not with
         // the feet taken from the player 0.25 higher (that found nobody).
@@ -4606,25 +5090,54 @@ mod tests {
         assert_eq!(lying_clusters(&low, &[], [61.0, 87.9, 2.49], 0.25).len(), 1);
         assert!(lying_clusters(&low, &[], [61.0, 87.9, 2.49], 0.49).is_empty());
         let quad = |v: [f32; 4]| v.iter().flat_map(|f| f.to_be_bytes()).collect::<Vec<u8>>();
-        assert!(position_near(&quad([66.3, 22.8, 1.8, 1.0]), [69.2, 23.5, 1.8], 6.0).is_some_and(|p| (p[0] - 66.3).abs() < 1e-4 && (p[1] - 22.8).abs() < 1e-4));
-        assert!(position_near(&quad([66.3, 22.8, 1.8, 0.0]), [69.2, 23.5, 1.8], 6.0).is_none() && position_near(&quad([66.3, 22.8, 119.0, 1.0]), [69.2, 23.5, 1.8], 6.0).is_none());
+        assert!(position_near(&quad([66.3, 22.8, 1.8, 1.0]), [69.2, 23.5, 1.8], 6.0)
+            .is_some_and(|p| (p[0] - 66.3).abs() < 1e-4 && (p[1] - 22.8).abs() < 1e-4));
+        assert!(
+            position_near(&quad([66.3, 22.8, 1.8, 0.0]), [69.2, 23.5, 1.8], 6.0).is_none()
+                && position_near(&quad([66.3, 22.8, 119.0, 1.0]), [69.2, 23.5, 1.8], 6.0).is_none()
+        );
         assert!(parse_plan("shot order-1").is_ok() && parse_plan("shot ../x").is_err() && parse_plan("shot").is_err());
         assert!(parse_plan("dump-actors alive").is_ok() && parse_plan("dump-actors ../x").is_err());
-        assert_eq!(dump_text(0x40000000, [1.0, 2.0, 0.5], &1.0f32.to_be_bytes()), "actor 0x40000000 (1.00, 2.00, 0.50)\n0000 3F800000 1\n");
-        assert!(parse_plan("order-at 1 2").is_ok() && parse_plan("order-at 1 2 30").is_ok() && parse_plan("order-at 1").is_err());
+        assert_eq!(
+            dump_text(0x40000000, [1.0, 2.0, 0.5], &1.0f32.to_be_bytes()),
+            "actor 0x40000000 (1.00, 2.00, 0.50)\n0000 3F800000 1\n"
+        );
+        assert!(
+            parse_plan("order-at 1 2").is_ok()
+                && parse_plan("order-at 1 2 30").is_ok()
+                && parse_plan("order-at 1").is_err()
+        );
         // 2 is dead though it reads tall (slumped across crates); 3 is alive though kneeling low.
         let all = || vec![(1, [5.0, 0.0, 1.8]), (2, [2.0, 0.0, 0.85]), (3, [3.0, 0.0, 0.6]), (4, [40.0, 0.0, 1.8])];
         let alive = |id: u32| id != 2;
         assert_eq!(nearest_standing(all(), (0.0, 0.0), 10.0, None, alive).map(|(id, _)| id), Some(3)); // the dead (2) and the far (4) left out
         assert_eq!(nearest_standing(all(), (0.0, 0.0), 10.0, Some([2.8, -0.5, 1.8]), alive).map(|(id, _)| id), Some(1)); // and the player
-        assert_eq!(nearest_standing(vec![(5, [1.0, 0.0, 119.0]), (1, [5.0, 0.0, 1.8])], (0.0, 0.0), 10.0, None, alive).map(|(id, _)| id), Some(1)); // and those up high
-        // The marks as read from the game: alive 0 and 0, dead 0x20000000 and 1.
+        assert_eq!(
+            nearest_standing(vec![(5, [1.0, 0.0, 119.0]), (1, [5.0, 0.0, 1.8])], (0.0, 0.0), 10.0, None, alive)
+                .map(|(id, _)| id),
+            Some(1)
+        ); // and those up high
+           // The marks as read from the game: alive 0 and 0, dead 0x20000000 and 1.
         assert!(!dead_marks(0, 0) && dead_marks(0x2000_0000, 1) && dead_marks(0x2000_0000, 0) && dead_marks(0, 1));
     }
     #[test]
     fn parses_actions() {
-        let o = parse(&args(&["start", "--run-dir", "r", "--exe", "e", "--game-root", "g", "--entry", "x",
-                              "--extra", "--a=1", "--extra", "--b=2"])).unwrap();
+        let o = parse(&args(&[
+            "start",
+            "--run-dir",
+            "r",
+            "--exe",
+            "e",
+            "--game-root",
+            "g",
+            "--entry",
+            "x",
+            "--extra",
+            "--a=1",
+            "--extra",
+            "--b=2",
+        ]))
+        .unwrap();
         assert_eq!(o.extra, ["--a=1", "--b=2"]);
         assert_eq!((o.resolution.as_str(), o.adapter, o.timeout), ("1280x720", -1, 120));
         assert!(parse(&args(&["start", "--run-dir", "r"])).is_err());
@@ -4635,7 +5148,10 @@ mod tests {
         assert!(parse(&args(&["jump", "--run-dir", "r"])).is_err());
         assert!(parse(&args(&["stop"])).is_err());
         assert!(parse(&args(&["states", "--run-dir", "r", "--state", "x"])).is_err());
-        assert_eq!(parse(&args(&["plan", "--run-dir", "r", "--file", "p", "--skip", "53, 134"])).unwrap().skip, vec![53, 134]);
+        assert_eq!(
+            parse(&args(&["plan", "--run-dir", "r", "--file", "p", "--skip", "53, 134"])).unwrap().skip,
+            vec![53, 134]
+        );
         assert!(parse(&args(&["plan", "--run-dir", "r", "--file", "p", "--skip", "5,x"])).is_err());
         assert!(parse(&args(&["goto", "--run-dir", "r", "--skip", "5"])).is_err());
         assert!(parse(&args(&["scan", "--run-dir", "r", "--range", "0:1", "--tolerance", "1"])).is_err());
@@ -4732,8 +5248,14 @@ mod tests {
         assert_eq!(plan[1].until, Some(("Peek".into(), 60)));
         assert_eq!(plan[2].until, None);
         assert_eq!(plan[3].action, ["wait"]);
-        let p = parse_plan("press trigger 1 1 hold 0.4 unless Obj3_completed until Obj3_completed 8\nturn 137 10 unless Done").unwrap();
-        assert_eq!((p[0].unless.as_deref(), p[0].until.clone()), (Some("Obj3_completed"), Some(("Obj3_completed".into(), 8))));
+        let p = parse_plan(
+            "press trigger 1 1 hold 0.4 unless Obj3_completed until Obj3_completed 8\nturn 137 10 unless Done",
+        )
+        .unwrap();
+        assert_eq!(
+            (p[0].unless.as_deref(), p[0].until.clone()),
+            (Some("Obj3_completed"), Some(("Obj3_completed".into(), 8)))
+        );
         assert_eq!((p[1].action.len(), p[1].unless.as_deref(), p[1].until.clone()), (3, Some("Done"), None));
         assert!(parse_plan("turn 1 unless").is_err() && parse_plan("turn 1 unless A B").is_err());
         let p = parse_plan("fire-at 1 2 3 upto Killed 40\nwait until Killed 5").unwrap();
@@ -4744,22 +5266,46 @@ mod tests {
         assert!(parse_plan("jump").is_err());
         assert!(parse_plan("settle 2").is_ok() && parse_plan("settle 9").is_err() && parse_plan("settle -1").is_err());
         assert!(parse_plan("fire 0").is_err() && parse_plan("fire -2").is_err() && parse_plan("fire 2").is_ok());
-        assert!(parse_plan("fire 4 -1 -1.7").is_ok() && parse_plan("fire 4 -1").is_err() && parse_plan("fire 4 -1 -1.7 2").is_err());
-        assert!(parse_plan("fire-at 1 2 3").is_ok() && parse_plan("fire-at 1 2 3 25").is_ok() && parse_plan("fire-at 1 2 3 25 1").is_err());
+        assert!(
+            parse_plan("fire 4 -1 -1.7").is_ok()
+                && parse_plan("fire 4 -1").is_err()
+                && parse_plan("fire 4 -1 -1.7 2").is_err()
+        );
+        assert!(
+            parse_plan("fire-at 1 2 3").is_ok()
+                && parse_plan("fire-at 1 2 3 25").is_ok()
+                && parse_plan("fire-at 1 2 3 25 1").is_err()
+        );
         assert!(parse_plan("press RB hold 0.3").is_ok() && parse_plan("press A+B").is_ok());
         assert!(parse_plan("press RV hold 0.3").is_err() && parse_plan("press stick 0 1 hold 1").is_err());
-        assert!(parse_plan("fire 8 at -13.6 9.1 0.6").is_ok() && parse_plan("fire 8 at -13.6 9.1").is_err() && parse_plan("fire 0 at 1 2 3").is_err());
+        assert!(
+            parse_plan("fire 8 at -13.6 9.1 0.6").is_ok()
+                && parse_plan("fire 8 at -13.6 9.1").is_err()
+                && parse_plan("fire 0 at 1 2 3").is_err()
+        );
         // The driver's release line: named parts only, joined by +.
-        assert!(pad_line("release left+right") && pad_line("release all") && parse_plan("press release triggers").is_ok());
+        assert!(
+            pad_line("release left+right") && pad_line("release all") && parse_plan("press release triggers").is_ok()
+        );
         assert!(!pad_line("release") && !pad_line("release legs") && !pad_line("release left right"));
-        assert!(!pad_line("stick inf 0 0 0 hold 1") && !pad_line("trigger 1 0 hold nan") && !pad_line("A hold -1") && pad_line("cancel"));
+        assert!(
+            !pad_line("stick inf 0 0 0 hold 1")
+                && !pad_line("trigger 1 0 hold nan")
+                && !pad_line("A hold -1")
+                && pad_line("cancel")
+        );
         // Several timed lines in a press or a repeat; `at` not on the first, nor past 30 s.
-        assert!(pad_lines("B hold 1.5; at 1 B+DOWN hold 0.3") && pad_lines("trigger 1 0 hold 6; at 2 trigger 1 1 hold 0.4"));
+        assert!(
+            pad_lines("B hold 1.5; at 1 B+DOWN hold 0.3") && pad_lines("trigger 1 0 hold 6; at 2 trigger 1 1 hold 0.4")
+        );
         assert!(!pad_lines("at 1 B") && !pad_lines("B; at 31 A") && !pad_lines("B; at x A") && !pad_lines("B;"));
         assert!(parse_plan("repeat 5 B hold 1.5; at 1 B+DOWN hold 0.3 until Smoke 30").is_ok());
         // A watch needs a later until of the same state, and takes no until or unless itself.
         assert!(parse_plan("watch Done\ngoto 1 2\nwait until Done 5").is_ok());
-        assert!(parse_plan("watch Done\nwait until Other 5").is_err() && parse_plan("wait until Done 5\nwatch Done").is_err());
+        assert!(
+            parse_plan("watch Done\nwait until Other 5").is_err()
+                && parse_plan("wait until Done 5\nwatch Done").is_err()
+        );
         assert!(parse_plan("watch Done until Done 5").is_err() && parse_plan("watch A B\nwait until A 5").is_err());
         assert!(parse_plan("kit-menu until Obj5_start 40").is_ok() && parse_plan("kit-menu 2").is_err());
         assert!(parse_plan("press stick 0 1 0 0 hold 1.5").is_ok() && parse_plan("press trigger 1 0 hold x").is_err());

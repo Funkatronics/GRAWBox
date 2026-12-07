@@ -24,9 +24,8 @@ fn main() {
         .and_then(|url| {
             let after_scheme = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
             let host_and_path = after_scheme.rsplit_once('@').map_or(after_scheme, |(_, rest)| rest);
-            let path = host_and_path
-                .strip_prefix("github.com/")
-                .or_else(|| host_and_path.strip_prefix("github.com:"))?;
+            let path =
+                host_and_path.strip_prefix("github.com/").or_else(|| host_and_path.strip_prefix("github.com:"))?;
             Some(format!("https://github.com/{}", path.trim_end_matches(".git").trim_end_matches('/')))
         })
         .unwrap_or_default();
@@ -35,6 +34,6 @@ fn main() {
     println!("cargo:rerun-if-changed=../.git/HEAD");
     println!("cargo:rerun-if-changed=../.git/index");
     println!("cargo:rerun-if-changed=../.git/refs");
-    println!("cargo:rerun-if-changed=../.git/config");  // a changed remote
+    println!("cargo:rerun-if-changed=../.git/config"); // a changed remote
     println!("cargo:rerun-if-changed=src");
 }

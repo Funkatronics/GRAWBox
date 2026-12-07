@@ -254,7 +254,8 @@ fn run(out: &std::path::Path, shaders: Option<&std::path::Path>, stores: &[Strin
         for (kind, name) in [(0, "vertex"), (1, "pixel")] {
             let (records, paired, dwords) = patches(&merged.drawn.list[kind], &disc(&sdf, kind == 1));
             merged.records.extend_from_slice(&records);
-            note += &format!(", {paired} of {} {name} shaders as patches ({dwords} dwords)", merged.drawn.list[kind].len());
+            note +=
+                &format!(", {paired} of {} {name} shaders as patches ({dwords} dwords)", merged.drawn.list[kind].len());
         }
     }
     let mut file = merged.header.clone();
@@ -334,7 +335,7 @@ mod tests {
         assert_eq!(disc(&file, false).keys().copied().collect::<Vec<_>>(), vec![1]);
         let drawn = vec![
             (5u64, vec![1, 2, 3, 4, 5, 6, 7, 0, 9, 9, 9, 9]), // one dword off entry 0
-            (6u64, disc_code_b.to_vec()),                    // on the disc as drawn
+            (6u64, disc_code_b.to_vec()),                     // on the disc as drawn
         ];
         let (records, paired, dwords) = patches(&drawn, &pixel);
         assert_eq!((paired, dwords), (1, 1));
