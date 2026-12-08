@@ -46,7 +46,8 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
 - **Ultrawide HUD (#55) and tac map (#61):** open PRs waiting for a player test. HUD pieces move with their side of
   the picture (640 / k - 640 pixels), menus stay centred (the games' menu button and list classes: GRAW 1 0x82001428
   and 0x820007B8, GRAW 2 0x820A54C8 and 0x820A4DE8). The map is a 3D view in a 768x598 viewport at 512,64; its
-  viewport is narrowed instead of stretched, and only views of the whole picture get the wide aspect.
+  viewport is narrowed instead of stretched once the game has copied it out, and the camera hooks leave views with
+  its aspect (768/598) alone; every other view gets the wide aspect and the field of view setting.
 - **Also waiting for a player test:** frame rate setting, 60 or Unlocked (#65); GRAW 1 menu X and Y key caps (#73).
   The draw log for #7 (#64) is built and checked, left for the owner to merge.
 - **Leaving campaign mode (GRAW 1) or single player mode (GRAW 2) hangs** on a black window (#74): the game asks

@@ -333,6 +333,38 @@ void NarrowOverlay(const DrawState& s, float k, float* x_scale, float* x_offset)
   if (spread && (std::fabs(x) >= 0.5f || std::fabs(y) >= 0.5f)) *x_offset = x * (1.0f - k);
 }
 
+// Whether a draw is the tactical map's 3D view: its window in the 1280-wide picture, 768 pixels
+// wide at 512 in both games (768x598 at 512,64), and no other view seen there. `x` and `width` are
+// guest pixels.
+constexpr float kMapX = 512.0f, kMapWidth = 768.0f, kMapY = 64.0f, kMapHeight = 598.0f;
+bool PartView(const DrawState& s, float x, float width) {
+  if ((s.regs[XE_GPU_REG_RB_SURFACE_INFO] & 0x3FFF) != 1280) return false;
+  return x == kMapX && width == kMapWidth;
+}
+
+// Such a view would come out stretched across by the present like the rest. Its viewport is
+// narrowed by k instead, about the picture's middle, so it keeps its shape and sits where it does
+// in the middle 16:9: the map's screen is kept there whatever the HUD layout (HudEdges keeps it
+// centred like a menu), except with the stretched HUD, which leaves it stretched. Not before the
+// view is copied out (`copied` false: the map's ground and buildings, copied to a texture the
+// backdrop lays over the picture): that copy stays the 16:9 one the backdrop narrows as a whole,
+// fade and all. The view's draws after the copy (its markers) test no depth (z function always,
+// no z write: draw log), so the unnarrowed depth before it does not matter to them.
+bool SqueezeViewport(const DrawState& s, bool copied, float& x, float& width) {
+  static const float k = [] {
+    const double aspect = REXCVAR_GET(graw_native_aspect);
+    return aspect > 16.0 / 9.0 + 0.01 ? float(16.0 / 9.0 / aspect) : 1.0f;
+  }();
+  static const bool on = [] {
+    const std::string layout = REXCVAR_GET(graw_native_hud_layout);
+    return layout == "edges" || layout == "centered";
+  }();
+  if (k == 1.0f || !on || !copied || !PartView(s, x, width)) return false;
+  x = 640.0f + (x - 640.0f) * k;
+  width *= k;
+  return true;
+}
+
 // The GUI nodes the game is drawing, outermost first (grawbox_native_gui_node), on its drawing
 // thread.
 thread_local std::vector<uint32_t> t_gui_nodes;
@@ -400,20 +432,56 @@ class HudEdges {
       const double aspect = REXCVAR_GET(graw_native_aspect);
       return aspect > 16.0 / 9.0 + 0.01 ? float(16.0 / 9.0 / aspect) : 1.0f;
     }();
-    static const bool on = REXCVAR_GET(graw_native_hud_layout) == "edges";
-    if (!on || k == 1.0f || s.indexed) return {};
-    // Menus keep the game's centred layout: in a frame that draws one so far, and the frame after
-    // one (its parts drawn before its first button), but not the HUD's screens' draws: the HUD
-    // stays at the edges behind a menu in another screen (GRAW 2's training report). Screens other
-    // than the HUD's (GRAW 1's kit menus at a drop point or truck, GRAW 2's report) also keep it,
-    // but what spans their whole 1280 pixels (the dimming behind a kit menu) is stretched across so
-    // it covers the wide picture. Not in menus: the front end's background picture would lose its
-    // shape.
-    const bool menu = t_gui_menu || menu_last_frame_;
-    const int screen = t_gui_screen != -1  ? t_gui_screen
-                       : t_gui_nodes.empty() ? t_last_screen
-                                             : -1;
-    const bool keep = (menu && screen != 1) || screen == 0;
+    static const std::string layout = REXCVAR_GET(graw_native_hud_layout);
+    static const bool on = layout == "edges";
+    if (k == 1.0f || !MapLayout()) return {};
+    NoteView(s);
+    // Also in the frames after the view stops (GRAW 2 draws the backdrop a frame longer).
+    if (!s.indexed && (view_ || view_last_frame_ || (seen_view_ && frame_index_ <= last_view_ + 10)))
+      if (const Moved m = Backdrop(s, vs, membase, k); m.length) return m;
+    if (!on || s.indexed) return {};
+    return Spread(s, vs, membase, k);
+  }
+
+  // The map's view and backdrop are kept 16:9 with the edges and the centred HUD (the host always
+  // names one); the stretched HUD, or none named, leaves them stretched.
+  static bool MapLayout() {
+    static const bool on = [] {
+      const std::string layout = REXCVAR_GET(graw_native_hud_layout);
+      return layout == "edges" || layout == "centered";
+    }();
+    return on;
+  }
+
+  // Whether `s` is the map's view: the tactical map is open (its 3D draws are indexed). Also from
+  // Draw without the render thread, for a view draw skipped there (its pipeline compiling) before
+  // it reaches Apply.
+  void NoteView(const DrawState& s) {
+    static const float k = [] {
+      const double aspect = REXCVAR_GET(graw_native_aspect);
+      return aspect > 16.0 / 9.0 + 0.01 ? float(16.0 / 9.0 / aspect) : 1.0f;
+    }();
+    if (k == 1.0f || !MapLayout()) return;
+    // The guest's viewport scale first (half the width), so other draws skip the full viewport.
+    if (!view_ && (s.regs[XE_GPU_REG_RB_SURFACE_INFO] & 0x3FFF) == 1280 &&
+        std::fabs(std::fabs(std::bit_cast<float>(s.regs[XE_GPU_REG_PA_CL_VPORT_XSCALE])) * 2.0f -
+                  kMapWidth) < 2.0f) {
+      ViewportInfo vp;
+      HostViewportInfo(*reinterpret_cast<const rex::graphics::RegisterFile*>(s.regs), false, vp);
+      if (PartView(s, float(vp.xy_offset[0]), float(vp.xy_extent[0]))) {
+        view_ = true;
+        last_view_ = frame_index_;
+        seen_view_ = true;
+        if (trace_)
+          std::fprintf(trace_, "v %llu %d %d\n", (unsigned long long)frame_index_,
+                       int(vp.xy_offset[0]), int(vp.xy_extent[0]));
+      }
+    }
+  }
+
+ private:
+  // The HUD's draws spread over the wide picture (the edges layout).
+  Moved Spread(const DrawState& s, const rex::graphics::Shader& vs, uint8_t* membase, float k) {
     // Vertices per element: a quad list's quads, a triangle list's pairs of triangles, a
     // rectangle list's rectangles; a strip is one element.
     uint32_t per = 0;
@@ -440,6 +508,47 @@ class HudEdges {
         f(2) != 0 || f(4) != 0 || std::fabs(f(5) * 360.0f + 1.0f) > 1e-3f || f(6) != 0 ||
         std::fabs(f(7) - 1.0f) > 1e-3f)
       return {};
+    // Menus keep the game's centred layout: in a frame that draws one so far, and the frame after
+    // one (its parts drawn before its first button), but not the HUD's screens' draws: the HUD
+    // stays at the edges behind a menu in another screen (GRAW 2's training report). Screens other
+    // than the HUD's (GRAW 1's kit menus at a drop point or truck, GRAW 2's report) also keep it,
+    // but what spans their whole 1280 pixels (the dimming behind a kit menu) is stretched across so
+    // it covers the wide picture. Not in menus: the front end's background picture would lose its
+    // shape.
+    // The tactical map's own pieces keep it too, as its view is kept in the middle 16:9
+    // (SqueezeViewport): in a frame with its view so far, the frame after one, and while its screen
+    // fades out after. In the HUD's screens they are the ones drawn through the map's GUI node, by
+    // its id (MapNode). The HUD's pieces drawn over the map (its frame, the Cross-Com) stay at the
+    // edges.
+    const bool menu = t_gui_menu || menu_last_frame_;
+    const bool map = view_ || view_last_frame_;
+    const bool map_fading = map || (seen_view_ && frame_index_ <= last_view_ + kMapFade);
+    const std::vector<uint32_t>& path = t_gui_nodes;
+    const int screen = t_gui_screen != -1 ? t_gui_screen : path.empty() ? t_last_screen : -1;
+    // A node holding another item than before is another element (its address reused): what it
+    // drew before is not kept, nor is it the HUD's any more.
+    if (s.guest_base && (!menu || screen == 1) && screen != 0)
+      for (const uint32_t node : path) {
+        const uint32_t item = LoadBE32(s.guest_base + node + 8);
+        auto [it, added] = items_.try_emplace(node, item);
+        if (!added && it->second != item) {
+          it->second = item;
+          kept_.erase(node);
+          seen_.erase(node);
+          frame_.erase(node);
+          node_shifts_.erase(node);
+          last_node_shifts_.erase(node);
+          for (auto& f : history_) f.erase(node);
+        }
+      }
+    bool map_piece = false;
+    if (map_fading && s.guest_base)
+      for (const uint32_t node : path)
+        map_piece = map_piece || MapNode(LoadBE32(s.guest_base + node + 4));
+    bool keep = (menu && screen != 1) || screen == 0 || map_piece;
+    if (trace_ && map)
+      std::fprintf(trace_, "m %llu %08X %d\n", (unsigned long long)frame_index_,
+                   path.empty() ? 0u : path.back(), map_piece ? 1 : 0);
     const auto& regs = *reinterpret_cast<const rex::graphics::RegisterFile*>(s.regs);
     // The position: the first attribute, at the start of each vertex, as signed 16-bit integers
     // (two to a big-endian dword, the first component in the low half) or 32-bit floats; the
@@ -468,23 +577,6 @@ class HudEdges {
       return {};
     const uint32_t base = (vf.address << 2) + first * stride, bytes = s.count * stride;
     uint8_t* v = membase + base;
-    const std::vector<uint32_t>& path = t_gui_nodes;
-    // A node holding another item than before is another element (its address reused): what it
-    // drew before is not kept.
-    if (s.guest_base && !keep)
-      for (const uint32_t node : path) {
-        const uint32_t item = LoadBE32(s.guest_base + node + 8);
-        auto [it, added] = items_.try_emplace(node, item);
-        if (!added && it->second != item) {
-          it->second = item;
-          kept_.erase(node);
-          seen_.erase(node);
-          frame_.erase(node);
-          node_shifts_.erase(node);
-          last_node_shifts_.erase(node);
-          for (auto& f : history_) f.erase(node);
-        }
-      }
 
     // Byte of component c in a vertex: a float's dword, or a short's half of its dword.
     auto at = [&](uint32_t i, uint32_t comp) {
@@ -569,6 +661,14 @@ class HudEdges {
           return {};
         Grow(bx, {int(std::floor(x)), int(std::ceil(x)), int(std::floor(y)), int(std::ceil(y))});
       }
+    }
+    // All inside the map's ring while it is open: the map's too, whatever node it came through
+    // (GRAW 1 draws a unit's name and health on the map through the nodes of its label in the
+    // world). The HUD's pieces over the map (the video feed) reach out of it.
+    if (map && !keep && n) {
+      keep = true;
+      for (const Box& bx : boxes)
+        keep = keep && InRing(bx);
     }
     // Counted once the whole draw passed: one that bails out leaves no boxes behind.
     if (!keep)
@@ -698,12 +798,81 @@ class HudEdges {
     return {base, bytes};
   }
 
+  // The map's backdrop (both games): one quad across the picture, drawn with the 16:9 projection
+  // in c0..c2 (c0 = (1.125, 0, 0, 0), c1 = (0, 0, 2, 0)), that dims the picture behind and lays
+  // over it the map (its view, copied out to a texture), its fade towards the ring and the ring,
+  // from three sets of texture coordinates 0 to 1 across. The quad stays across (the dimming
+  // covers the wide picture); the texture coordinates are spread about the middle by 1 / k, so the
+  // map, its fade and the ring sit together in the middle 16:9 at their 16:9 shape. The side bands,
+  // past 0 and 1, come out as the dimmed picture with nothing repeated (checked at 21:9 and 32:9). The map's view
+  // is drawn unsqueezed for that (SqueezeViewport, before the copy).
+  Moved Backdrop(const DrawState& s, const rex::graphics::Shader& vs, uint8_t* membase, float k) {
+    // The texture coordinates, a set for each texture: the dwords after the position.
+    constexpr uint32_t uvs[] = {3, 5, 7};
+    if (s.count != 4 || (s.regs[XE_GPU_REG_RB_SURFACE_INFO] & 0x3FFF) != 1280) return {};
+    const uint32_t* c = &s.regs[XE_GPU_REG_SHADER_CONSTANT_000_X];
+    auto f = [&](uint32_t i) { return std::bit_cast<float>(c[i]); };
+    if (f(0) != 1.125f || f(1) != 0 || f(2) != 0 || f(3) != 0 || f(4) != 0 || f(5) != 0 ||
+        f(6) != 2.0f || f(7) != 0)
+      return {};
+    const auto& regs = *reinterpret_cast<const rex::graphics::RegisterFile*>(s.regs);
+    const auto& bindings = vs.vertex_bindings();
+    if (bindings.empty()) return {};
+    const auto& b = bindings[0];
+    if (b.stride_words != 9) return {};
+    const xenos::xe_gpu_vertex_fetch_t vf = regs.GetVertexFetch(b.fetch_constant);
+    if (vf.type != xenos::FetchConstantType::kVertex ||
+        xenos::Endian(vf.endian) != xenos::Endian::k8in32)
+      return {};
+    const uint32_t first = s.regs[XE_GPU_REG_VGT_INDX_OFFSET];
+    const uint64_t start = (uint64_t(vf.address) << 2) + uint64_t(first) * 36;
+    const uint32_t bytes = 4 * 36;
+    if ((uint64_t(first) + 4) * 36 > (uint64_t(vf.size) << 2) || start + bytes > (uint64_t(512) << 20))
+      return {};
+    const uint32_t base = uint32_t(start);
+    uint8_t* v = membase + base;
+    // Drawn again as spread (not written anew): still known as moved.
+    if (auto it = moved_.find(base); it != moved_.end() && it->second.hash == XXH3_64bits(v, bytes)) {
+      it->second.last = frame_index_;
+      return {base, bytes};
+    }
+    auto get = [&](uint32_t i, uint32_t w) {
+      const uint8_t* p = v + i * 36 + w * 4;
+      return std::bit_cast<float>(uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 |
+                                  uint32_t(p[2]) << 8 | p[3]);
+    };
+    auto put = [&](uint32_t i, uint32_t w, float value) {
+      uint8_t* p = v + i * 36 + w * 4;
+      const uint32_t u = std::bit_cast<uint32_t>(value);
+      p[0] = uint8_t(u >> 24);
+      p[1] = uint8_t(u >> 16);
+      p[2] = uint8_t(u >> 8);
+      p[3] = uint8_t(u);
+    };
+    // Across the picture: x at -1 / 1.125 and 1 / 1.125, u at 0 and 1.
+    for (uint32_t i = 0; i < 4; ++i) {
+      if (std::fabs(std::fabs(get(i, 0)) * 1.125f - 1.0f) > 1e-3f) return {};
+      for (const uint32_t uv : uvs)
+        if (const float u = get(i, uv); u != 0.0f && u != 1.0f) return {};
+    }
+    for (uint32_t i = 0; i < 4; ++i)
+      for (const uint32_t uv : uvs) put(i, uv, 0.5f + (get(i, uv) - 0.5f) / k);
+    if (trace_) std::fprintf(trace_, "r %llu %08X\n", (unsigned long long)frame_index_, base);
+    // Known as moved like the HUD's draws (its texture coordinates no longer 0 and 1 also keep it
+    // from being spread again).
+    Remember(base, {XXH3_64bits(v, bytes), {}, std::nullopt, true, 0, bytes, 0, 0, frame_index_});
+    return {base, bytes};
+  }
+
+ public:
   // At the end of a frame, on Apply's thread: its node boxes join the last frames'.
   void EndFrame() {
     ++frame_index_;
     menu_last_frame_ = t_gui_menu;
     t_gui_menu = false;
     t_last_screen = -1;
+    view_last_frame_ = view_;
+    view_ = false;
     static const bool tracing = [this] {
       const std::string path = REXCVAR_GET(graw_native_hud_trace);
       if (!path.empty()) trace_ = std::fopen(path.c_str(), "w");
@@ -822,6 +991,16 @@ class HudEdges {
     a.x1 = std::max(a.x1, b.x1);
     a.y0 = std::min(a.y0, b.y0);
     a.y1 = std::max(a.y1, b.y1);
+  }
+
+  // Whether `b` is inside the ring around the map: about its view's middle, 290 pixels out (the
+  // ring is about 280 out in both games).
+  static bool InRing(const Box& b) {
+    constexpr float cx = kMapX + kMapWidth / 2, cy = kMapY + kMapHeight / 2, r = 290.0f;
+    for (const float x : {float(b.x0), float(b.x1)})
+      for (const float y : {float(b.y0), float(b.y1)})
+        if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > r * r) return false;
+    return b.x0 <= b.x1;
   }
 
   // How far the picture's sides moved out: 640 / k - 640 pixels each way.
@@ -953,6 +1132,14 @@ class HudEdges {
     uint64_t last;  // the last frame it was drawn in
   };
   static constexpr uint64_t kForget = 600;
+  // Frames the map's screen goes on drawing after its view stops: GRAW 1's objectives box fades
+  // out for 40 (HUD trace); kept well clear of that.
+  static constexpr uint64_t kMapFade = 120;
+  // A GUI node of the map's, by its id (node + 4; ids are the same in both games, HUD trace): the
+  // map's own node in the HUD's root (0xCDC8B9CD), and GRAW 1's objectives box beside the map
+  // (0xF21F87E8; also the objective popups in play, so only while the map shows). The rest of the
+  // map's GUI is in screens other than the HUD's.
+  static bool MapNode(uint32_t id) { return id == 0xCDC8B9CD || id == 0xF21F87E8; }
   std::unordered_map<uint32_t, Kept> kept_;
   std::unordered_map<uint32_t, uint32_t> items_;  // each node's item (node + 8) when last drawn
   std::unordered_map<uint32_t, std::vector<Box>> leaf_quads_;  // this frame's, by last node
@@ -962,6 +1149,9 @@ class HudEdges {
   std::unordered_map<uint32_t, float> node_shifts_, last_node_shifts_;  // their nodes' moves
   uint64_t frame_index_ = 0;
   bool menu_last_frame_ = false;
+  bool view_ = false, view_last_frame_ = false;  // a view in part of the picture (the map)
+  uint64_t last_view_ = 0;   // the last frame it was drawn in
+  bool seen_view_ = false;   // and whether it was at all
   std::FILE* trace_ = nullptr;  // --graw_native_hud_trace
 };
 
@@ -1314,6 +1504,9 @@ struct DrawRenderer::Impl : GuestMemoryMirror::Sink {
     kDebugSnapshots = 256,   // snap_pending (below)
   };
   uint32_t debug_mask = 0, debug_max_draws = 0, frame_draws = 0, debug_poll = 0;
+  // The map's view drawn this frame, and copied out since (a resolve of its window after it):
+  // SqueezeViewport.
+  bool view_drawn = false, view_copied = false;
   uint32_t debug_skip_from = 0, debug_skip_to = 0;
   std::string debug_path;  // empty without --graw_native_capture_dir: not polled
   std::array<uint64_t, 8> debug_hashes{};
@@ -3459,6 +3652,12 @@ void DrawRenderer::Impl::Draw(const DrawState& s, const DrawPrep* prep) {
   HostScissor(regs, scissor);
   ViewportInfo vp;
   HostViewportInfo(regs, ps && ps->writes_depth(), vp);
+  // The map's view, whether or not this draw is issued (its pipeline may still be compiling): a
+  // copy after it is its copy (SqueezeViewport).
+  if (PartView(s, float(vp.xy_offset[0]), float(vp.xy_extent[0]))) {
+    view_drawn = true;
+    if (!threaded) hud_edges.NoteView(s);
+  }
   const uint32_t height = std::clamp(scissor.offset[1] + scissor.extent[1], 1u, 2048u);
   const uint32_t width = std::clamp(scissor.offset[0] + scissor.extent[0], 1u, 8192u);
   profile::Mark(profile::kSetup);
@@ -3605,9 +3804,11 @@ void DrawRenderer::Impl::Draw(const DrawState& s, const DrawPrep* prep) {
   // Fixed-function state, in the targets' host pixels: the guest's pixels times the draw
   // resolution scale. The NDC transform (system constants) stays the guest's.
   const uint32_t res_scale = r.render_targets().scale();
-  D3D12_VIEWPORT viewport = {float(vp.xy_offset[0] * res_scale),
+  float vp_x = float(vp.xy_offset[0]), vp_width = float(vp.xy_extent[0]);
+  SqueezeViewport(s, view_copied, vp_x, vp_width);
+  D3D12_VIEWPORT viewport = {vp_x * res_scale,
                              float(vp.xy_offset[1] * res_scale),
-                             float(vp.xy_extent[0] * res_scale),
+                             vp_width * res_scale,
                              float(vp.xy_extent[1] * res_scale),
                              vp.z_min,
                              vp.z_max};
@@ -3946,6 +4147,14 @@ void DrawRenderer::LogClear(const ClearCall& c) {
   std::fprintf(f, "\n");
 }
 
+void DrawRenderer::OnResolve(const ResolveParams& p) {
+  // A colour copy taking in the map's window (both games copy the whole picture in one resolve,
+  // not in tiles: draw log).
+  if (impl_->view_drawn && p.source < 4 && p.x0 <= int(kMapX) &&
+      p.x1 >= int(kMapX + kMapWidth) && p.y0 <= int(kMapY) && p.y1 >= int(kMapY + kMapHeight))
+    impl_->view_copied = true;
+}
+
 void DrawRenderer::LogResolve(const ResolveParams& p) {
   std::FILE* f = impl_->draw_log;
   if (!f) return;
@@ -4002,6 +4211,7 @@ void DrawRenderer::EndFrame(uint64_t completed_fence) {
   impl_->Prewarm();
   impl_->store.Flush();
   impl_->frame_draws = 0;
+  impl_->view_drawn = impl_->view_copied = false;
   impl_->WriteSnapshots(completed_fence);
   if (profile::On() && ++impl_->diag.frames >= 300) {
     Impl::Diag& d = impl_->diag;

@@ -122,6 +122,7 @@ void D3D12Backend::Clear(const ClearCall& c) {
 
 void D3D12Backend::Resolve(const ResolveParams& p) {
   if (gpu_timer_) gpu_timer_->Pass(device_->command_list(), GpuTimer::KeyResolve(p));
+  draw_->OnResolve(p);
   draw_->LogResolve(p);
   // Sets its own compute root signature, pipeline and descriptor heap on the list.
   resolver_->Resolve(device_->command_list(), p);
