@@ -81,6 +81,13 @@ const SCRIPTS: &[(&str, &str, u32, &str, &str)] = &[
         "--native.aspect_ratio=display --native.hud_layout=stretched",
         "",
     ),
+    (
+        "NATIVE-4K-WIDE-DISPLAY-HUD-CENTERED",
+        "native",
+        3,
+        "--native.aspect_ratio=display --native.hud_layout=centered",
+        "",
+    ),
     ("NATIVE-4K-WIDE-DISPLAY-FOV-115", "native", 3, "--native.aspect_ratio=display --native.field_of_view=115", ""),
 ];
 

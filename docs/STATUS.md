@@ -167,7 +167,8 @@ GPU. Since 2026-11-30 automated runs use a real GPU too.
   16:9 area, also with the stretched HUD (fine, not ideal); loading screens stretched. GRAW 1's HUD is crisp but too
   big at 3840x1600 (GRAW 2's lighter design looks right): when the HUD layout is next worked on, look at a HUD scale
   too, at least for GRAW 1 if it is a reasonable lift (the GUI map in sub_8216EAA0 could scale both axes).
-  hud_layout setting (launcher "HUD on wide screens"): centered (default) or stretched.
+  hud_layout setting (launcher "HUD on wide screens"): edges (default, experimental: each HUD element at its nearest
+  screen edge, menus centred), centered or stretched.
 - How the camera was found, for GRAW 1 and the distance: a debug probe in the native renderer logs projection-shaped
   VS constants with the draw's guest back chain; the projection is then found in memory, and a hardware write
   breakpoint (Dr0 on the host address of the guest float, set from a helper thread) gives the writing host address,

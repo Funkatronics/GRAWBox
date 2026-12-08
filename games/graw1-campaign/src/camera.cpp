@@ -29,6 +29,11 @@ void Store32(uint8_t* base, uint32_t address, uint32_t value) {
   value = __builtin_bswap32(value);
   std::memcpy(base + address, &value, 4);
 }
+uint32_t Load32(const uint8_t* base, uint32_t address) {
+  uint32_t value;
+  std::memcpy(&value, base + address, 4);
+  return __builtin_bswap32(value);
+}
 float LoadFloat(const uint8_t* base, uint32_t address) {
   uint32_t value;
   std::memcpy(&value, base + address, 4);
@@ -52,6 +57,42 @@ REX_HOOK_RAW(sub_8212B298) {
     }
   }
   __imp__sub_8212B298(ctx, base);
+}
+
+// sub_8234F9C8(node) draws a node of the GUI tree: what it holds (node + 8, through its vtable's
+// third entry), then its children. The renderer knows each HUD draw by the nodes it is in.
+REX_EXTERN(__imp__sub_8234F9C8);
+REX_HOOK_RAW(sub_8234F9C8) {
+  const uint32_t node = ctx.r3.u32;
+  // Menus have buttons (vtable 0x82001428: the front end's and the pause menu's) or a list (the
+  // save games' 0x820007B8); the HUD has neither. The renderer's HUD layout leaves menus alone.
+  // Only for a node the game draws (its own test: bit 0x80 at +24, +20 not 0xFFF.....), whose item
+  // it then calls through.
+  const bool drawn = (base[node + 24] & 0x80) && (Load32(base, node + 20) & 0xFFF00000) != 0xFFF00000;
+  if (const uint32_t item = drawn ? Load32(base, node + 8) : 0) {
+    const uint32_t vtable = Load32(base, item);
+    if (vtable == 0x82001428 || vtable == 0x820007B8) grawbox::GuiMenu();
+  }
+  grawbox::GuiNode(node, true);
+  __imp__sub_8234F9C8(ctx, base);
+  grawbox::GuiNode(node, false);
+}
+
+// sub_82343860(screen) draws a GUI screen's root nodes. A level's screens are told apart by the id
+// at screen + 0x14, the same every run: the HUD's three draw through play; the fourth draws
+// nothing then. The renderer's HUD layout leaves any screen but the HUD's as the game placed it
+// (the squad screen at a personnel truck would otherwise be spread to the edges).
+REX_EXTERN(__imp__sub_82343860);
+REX_HOOK_RAW(sub_82343860) {
+  // Restores the screen it was called in, should one screen ever draw another.
+  thread_local int current = -1;
+  const int outer = current;
+  const uint32_t id = Load32(base, ctx.r3.u32 + 0x14);
+  current = id == 0xB1676224 || id == 0x0D9413A9 || id == 0x5288795F ? 1 : 0;
+  grawbox::GuiScreen(current);
+  __imp__sub_82343860(ctx, base);
+  current = outer;
+  grawbox::GuiScreen(outer);
 }
 
 REX_EXTERN(__imp__sub_824C87D0);

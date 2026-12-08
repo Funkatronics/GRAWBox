@@ -300,9 +300,9 @@ impl App {
                 row(
                     ui,
                     "HUD on wide screens",
-                    "Centered keeps menus and HUD 16:9 in the middle; stretched spreads them across.",
+                    "Edges (experimental) puts each HUD element at the nearest screen edge at its own shape, menus staying 16:9. Centered keeps everything 16:9 in the middle; stretched spreads it all across.",
                     |ui| {
-                        choice(ui, &mut s.hud_layout, &[("centered", "Centered 16:9"), ("stretched", "Stretched")]);
+                        choice(ui, &mut s.hud_layout, &[("edges", "Edges (experimental)"), ("centered", "Centered 16:9"), ("stretched", "Stretched")]);
                     },
                 );
             });
