@@ -43,7 +43,12 @@ float LoadFloat(const uint8_t* base, uint32_t address) {
 
 REX_EXTERN(__imp__sub_8212B298);
 REX_HOOK_RAW(sub_8212B298) {
-  if (static_cast<uint32_t>(ctx.lr) == 0x82181FEC) {
+  // Not the tactical map's view (in part of the picture, 768x598, its own aspect) while the native
+  // renderer draws and the HUD is not stretched: it keeps its aspect and field of view, and the
+  // renderer narrows its viewport instead (SqueezeViewport).
+  const bool map = std::fabs(ctx.f2.f64 - 768.0 / 598.0) < 0.01 && grawbox::HudCentered() &&
+                   grawbox::NativeDrawing();
+  if (static_cast<uint32_t>(ctx.lr) == 0x82181FEC && !map) {
     static const double scale = grawbox::Settings().field_of_view.Get() / 100.0;
     if (scale != 1.0) {
       const double half = LoadFloat(base, 0x8209AE90);

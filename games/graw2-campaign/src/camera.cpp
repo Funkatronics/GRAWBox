@@ -29,7 +29,12 @@ const bool grawbox::kTitleWidens = true;
 
 REX_EXTERN(__imp__sub_8232F0D0);
 REX_HOOK_RAW(sub_8232F0D0) {
-  if (static_cast<uint32_t>(ctx.lr) == 0x82351B7C) {
+  // Not the tactical map's view (in part of the picture, 768x598, its own aspect) while the native
+  // renderer draws and the HUD is not stretched: it keeps its aspect and field of view, and the
+  // renderer narrows its viewport instead (SqueezeViewport).
+  const bool map = std::fabs(ctx.f2.f64 - 768.0 / 598.0) < 0.01 && grawbox::HudCentered() &&
+                   grawbox::NativeDrawing();
+  if (static_cast<uint32_t>(ctx.lr) == 0x82351B7C && !map) {
     static const double scale = grawbox::Settings().field_of_view.Get() / 100.0;
     if (scale != 1.0) ctx.f1.f64 = 4.0 * std::atan(std::tan(ctx.f1.f64 * 0.25) * scale);
     static const double aspect = grawbox::AspectRatio();

@@ -70,7 +70,8 @@ REXCVAR_DEFINE_INT32(graw_native_ao, 0, "GRAW native",
 REXCVAR_DEFINE_STRING(graw_native_hud_layout, "", "GRAW native",
                       "With a wider --graw_native_aspect: edges spreads the HUD over the wide "
                       "picture, its elements at their own shape (anything else leaves it to the "
-                      "game hook: centered or stretched)");
+                      "game hook: centered or stretched). Edges and centered also keep the "
+                      "tactical map 16:9 in the middle; stretched or none leaves it stretched");
 REXCVAR_DEFINE_STRING(graw_native_hud_trace, "", "GRAW native",
                       "Debug, with --graw_native_hud_layout=edges: writes each frame's HUD quads to "
                       "this file, as the game placed them and as moved (cargo xtask check-hud)");

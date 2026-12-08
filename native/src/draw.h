@@ -112,6 +112,8 @@ class DrawRenderer {
   void InvalidateListState(ListBreak why = ListBreak::kResolve);
   // Write the clear or resolve into the draw log while one is open (draw-debug.txt bit 16).
   void LogClear(const ClearCall& c);
+  // A resolve, in order with the draws (the map's view copied out: SqueezeViewport).
+  void OnResolve(const ResolveParams& p);
   void LogResolve(const ResolveParams& p);
 
   // At Swap, before EndFrame: the frame skipped draws in a burst of new pipelines (a scene's

@@ -379,6 +379,8 @@ void SetApp(rex::app::App* app) {
   EnableDred();
 }
 
+bool NativeDrawing() { return g_native_drawing && g_native_drawing(); }
+
 void GuiNode(uint32_t node, bool enter) {
   if (g_gui_node) g_gui_node(node, enter);
 }

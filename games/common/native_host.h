@@ -66,6 +66,8 @@ double AspectRatio();
 // Whether the GUI is drawn 16:9 in the middle of a wider picture by the title hooks: the edges and
 // centred hud_layout (with edges the renderer then moves the HUD out), not stretched.
 bool HudCentered();
+// Whether the native renderer presents now (not the emulated one, as after F9).
+bool NativeDrawing();
 void SetApp(rex::app::App* app);
 // The title's GUI drawing enters or leaves a node of its tree (grawbox_native_gui_node).
 void GuiNode(uint32_t node, bool enter);
