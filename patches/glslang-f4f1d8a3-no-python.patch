@@ -1,0 +1,97 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ada2b8f..4c09ee1 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -234,10 +234,6 @@ if(NOT COMMAND find_host_package)
+     endmacro()
+ endif()
+ 
+-# CMake needs to find the right version of python, right from the beginning,
+-# otherwise, it will find the wrong version and fail later
+-find_host_package(PythonInterp 3 REQUIRED)
+-
+ # Root directory for build-time generated include files
+ set(GLSLANG_GENERATED_INCLUDEDIR "${CMAKE_BINARY_DIR}/include")
+ 
+@@ -245,38 +241,52 @@ set(GLSLANG_GENERATED_INCLUDEDIR "${CMAKE_BINARY_DIR}/include")
+ # Build version information generation
+ ################################################################################
+ set(GLSLANG_CHANGES_FILE      "${CMAKE_CURRENT_SOURCE_DIR}/CHANGES.md")
+-set(GLSLANG_BUILD_INFO_PY     "${CMAKE_CURRENT_SOURCE_DIR}/build_info.py")
+ set(GLSLANG_BUILD_INFO_H_TMPL "${CMAKE_CURRENT_SOURCE_DIR}/build_info.h.tmpl")
+ set(GLSLANG_BUILD_INFO_H      "${GLSLANG_GENERATED_INCLUDEDIR}/glslang/build_info.h")
+ 
+-# Command to build the build_info.h file
+-add_custom_command(
+-    OUTPUT  ${GLSLANG_BUILD_INFO_H}
+-    COMMAND ${PYTHON_EXECUTABLE} "${GLSLANG_BUILD_INFO_PY}"
+-            ${CMAKE_CURRENT_SOURCE_DIR}
+-            "-i" ${GLSLANG_BUILD_INFO_H_TMPL}
+-            "-o" ${GLSLANG_BUILD_INFO_H}
+-    DEPENDS ${GLSLANG_BUILD_INFO_PY}
+-            ${GLSLANG_CHANGES_FILE}
+-            ${GLSLANG_BUILD_INFO_H_TMPL}
+-    COMMENT "Generating ${GLSLANG_BUILD_INFO_H}")
+-
+-# Target to build the build_info.h file
+-add_custom_target(glslang-build-info DEPENDS ${GLSLANG_BUILD_INFO_H})
+-
+-# Populate the CMake GLSLANG_VERSION* variables with the build version
+-# information.
+-execute_process(
+-    COMMAND ${PYTHON_EXECUTABLE} "${GLSLANG_BUILD_INFO_PY}"
+-            ${CMAKE_CURRENT_SOURCE_DIR} "<major>.<minor>.<patch><-flavor>;<major>;<minor>;<patch>;<flavor>"
+-    OUTPUT_VARIABLE "GLSLANG_VERSIONS"
+-    OUTPUT_STRIP_TRAILING_WHITESPACE)
+-list(GET "GLSLANG_VERSIONS" 0 "GLSLANG_VERSION")
+-list(GET "GLSLANG_VERSIONS" 1 "GLSLANG_VERSION_MAJOR")
+-list(GET "GLSLANG_VERSIONS" 2 "GLSLANG_VERSION_MINOR")
+-list(GET "GLSLANG_VERSIONS" 3 "GLSLANG_VERSION_PATCH")
+-list(GET "GLSLANG_VERSIONS" 4 "GLSLANG_VERSION_FLAVOR")
+-configure_file(${GLSLANG_CHANGES_FILE} "${CMAKE_CURRENT_BINARY_DIR}/CHANGES.md") # Required to re-run cmake on version change
++# The version is the first well-formed version-and-date line of CHANGES.md, as
++# build_info.py reads it; done here so the build does not need Python.
++file(STRINGS ${GLSLANG_CHANGES_FILE} GLSLANG_CHANGES_LINES ENCODING UTF-8 REGEX "^#* +[0-9]")
++set(GLSLANG_VERSION_LINE_REGEX
++    "^#* +([0-9]+)\\.([0-9]+)\\.([0-9]+)(-[A-Za-z0-9_]+)? ([0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])? *$")
++set(GLSLANG_VERSION_MAJOR "")
++foreach(line IN LISTS GLSLANG_CHANGES_LINES)
++    string(REGEX REPLACE "\r$" "" line "${line}")
++    if(line MATCHES "${GLSLANG_VERSION_LINE_REGEX}")
++        set(GLSLANG_VERSION_MAJOR "${CMAKE_MATCH_1}")
++        set(GLSLANG_VERSION_MINOR "${CMAKE_MATCH_2}")
++        set(GLSLANG_VERSION_PATCH "${CMAKE_MATCH_3}")
++        set(GLSLANG_VERSION_DASH_FLAVOR "${CMAKE_MATCH_4}")
++        break()
++    endif()
++endforeach()
++if(GLSLANG_VERSION_MAJOR STREQUAL "")
++    message(FATAL_ERROR "No version number found in ${GLSLANG_CHANGES_FILE}")
++endif()
++string(REGEX REPLACE "^-" "" GLSLANG_VERSION_FLAVOR "${GLSLANG_VERSION_DASH_FLAVOR}")
++set(GLSLANG_VERSION
++    "${GLSLANG_VERSION_MAJOR}.${GLSLANG_VERSION_MINOR}.${GLSLANG_VERSION_PATCH}${GLSLANG_VERSION_DASH_FLAVOR}")
++
++# build_info.h from its template; written only when it changes, so nothing
++# rebuilds for nothing. CMake runs again when either input changes.
++file(READ ${GLSLANG_BUILD_INFO_H_TMPL} GLSLANG_BUILD_INFO)
++string(REPLACE "<major>" "${GLSLANG_VERSION_MAJOR}" GLSLANG_BUILD_INFO "${GLSLANG_BUILD_INFO}")
++string(REPLACE "<minor>" "${GLSLANG_VERSION_MINOR}" GLSLANG_BUILD_INFO "${GLSLANG_BUILD_INFO}")
++string(REPLACE "<patch>" "${GLSLANG_VERSION_PATCH}" GLSLANG_BUILD_INFO "${GLSLANG_BUILD_INFO}")
++string(REPLACE "<flavor>" "${GLSLANG_VERSION_FLAVOR}" GLSLANG_BUILD_INFO "${GLSLANG_BUILD_INFO}")
++string(REPLACE "<-flavor>" "${GLSLANG_VERSION_DASH_FLAVOR}" GLSLANG_BUILD_INFO "${GLSLANG_BUILD_INFO}")
++set(GLSLANG_BUILD_INFO_OLD "")
++if(EXISTS ${GLSLANG_BUILD_INFO_H})
++    file(READ ${GLSLANG_BUILD_INFO_H} GLSLANG_BUILD_INFO_OLD)
++endif()
++if(NOT GLSLANG_BUILD_INFO STREQUAL GLSLANG_BUILD_INFO_OLD)
++    file(WRITE ${GLSLANG_BUILD_INFO_H} "${GLSLANG_BUILD_INFO}")
++endif()
++set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
++    ${GLSLANG_CHANGES_FILE} ${GLSLANG_BUILD_INFO_H_TMPL})
++
++# Target the libraries depend on; the header is already written.
++add_custom_target(glslang-build-info)
+ 
+ # glslang_add_build_info_dependency() adds the glslang-build-info dependency and
+ # generated include directories to target.

@@ -45,7 +45,7 @@ cargo xtask release X.Y.Z --skip-build --publish --notes private/release/notes-v
 
 `--prerelease` marks it a pre-release; Obtainium skips those unless told otherwise, so normal releases leave it off.
 
-The `<rexglue-sdk clone>` is ReXGlue v0.11.0 with `patches/` applied; the native renderer builds against its
+The `<rexglue-sdk clone>` is ReXGlue v0.11.0 with `patches/` applied (patches/README.md says where each goes); the native renderer builds against its
 `thirdparty/`. The programs link against `.tools/rexglue-grawbox`, the same source installed.
 
 ## Versions

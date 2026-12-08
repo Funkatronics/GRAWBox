@@ -17,7 +17,7 @@ Translate and build a game program from the owner's extracted files.
 --sdk-source also builds the native renderer (after cargo xtask fetch-native). Needs Visual Studio
 C++ tools (full or Build Tools), the portable tools in .tools/, and the disc and title update
 extracted with cargo xtask extract to private/<game>/disc and private/<game>/update. The default
-SDK is .tools/rexglue-grawbox: v0.11.0 with patches/ applied, Release only.
+SDK is .tools/rexglue-grawbox: v0.11.0 with patches/ applied (see patches/README.md), Release only.
 ";
 
 /// The game's executables, and the extra codegen arguments for its modules.
