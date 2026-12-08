@@ -341,6 +341,9 @@ thread_local bool t_gui_menu = false;
 // The GUI screen being drawn (grawbox_native_gui_screen): 1 the HUD's, 0 another, -1 none or not
 // reported.
 thread_local int t_gui_screen = -1;
+// The screen last left this frame: what the GUI sends after it, through no node, is still that
+// screen's (GRAW 2's report dialog sends its black background once its screen has returned).
+thread_local int t_last_screen = -1;
 
 static uint32_t LoadBE32(const uint8_t* p) {
   uint32_t v;
@@ -400,12 +403,17 @@ class HudEdges {
     static const bool on = REXCVAR_GET(graw_native_hud_layout) == "edges";
     if (!on || k == 1.0f || s.indexed) return {};
     // Menus keep the game's centred layout: in a frame that draws one so far, and the frame after
-    // one (its parts drawn before its first button). Screens other than the HUD's (GRAW 1's kit
-    // menus at a drop point or truck) also keep it, but what spans their whole 1280 pixels (the
-    // dimming behind a kit menu) is stretched across so it covers the wide picture. Not in menus:
-    // the front end's background picture would lose its shape.
+    // one (its parts drawn before its first button), but not the HUD's screens' draws: the HUD
+    // stays at the edges behind a menu in another screen (GRAW 2's training report). Screens other
+    // than the HUD's (GRAW 1's kit menus at a drop point or truck, GRAW 2's report) also keep it,
+    // but what spans their whole 1280 pixels (the dimming behind a kit menu) is stretched across so
+    // it covers the wide picture. Not in menus: the front end's background picture would lose its
+    // shape.
     const bool menu = t_gui_menu || menu_last_frame_;
-    const bool keep = menu || t_gui_screen == 0;
+    const int screen = t_gui_screen != -1  ? t_gui_screen
+                       : t_gui_nodes.empty() ? t_last_screen
+                                             : -1;
+    const bool keep = (menu && screen != 1) || screen == 0;
     // Vertices per element: a quad list's quads, a triangle list's pairs of triangles, a
     // rectangle list's rectangles; a strip is one element.
     uint32_t per = 0;
@@ -583,7 +591,7 @@ class HudEdges {
       return {base, bytes};
     }
     if (trace_ && s.guest_base) {
-      std::fprintf(trace_, "d %llu %08X", (unsigned long long)frame_index_, base);
+      std::fprintf(trace_, "d %llu %08X s%d", (unsigned long long)frame_index_, base, screen);
       for (const uint32_t node : path) {
         // The node, and the vtable of what it draws (node + 8).
         const uint32_t item = LoadBE32(s.guest_base + node + 8);
@@ -690,6 +698,7 @@ class HudEdges {
     ++frame_index_;
     menu_last_frame_ = t_gui_menu;
     t_gui_menu = false;
+    t_last_screen = -1;
     static const bool tracing = [this] {
       const std::string path = REXCVAR_GET(graw_native_hud_trace);
       if (!path.empty()) trace_ = std::fopen(path.c_str(), "w");
@@ -4073,7 +4082,11 @@ void DrawRenderer::EndFrame(uint64_t completed_fence) {
 
 GRAWBOX_NATIVE_API void grawbox_native_gui_menu() { graw::native::t_gui_menu = true; }
 
-GRAWBOX_NATIVE_API void grawbox_native_gui_screen(int hud) { graw::native::t_gui_screen = hud; }
+GRAWBOX_NATIVE_API void grawbox_native_gui_screen(int hud) {
+  if (hud == -1 && graw::native::t_gui_screen != -1)
+    graw::native::t_last_screen = graw::native::t_gui_screen;
+  graw::native::t_gui_screen = hud;
+}
 
 GRAWBOX_NATIVE_API void grawbox_native_gui_node(uint32_t node, bool enter) {
   // Nodes past 64 deep are left off the path; `deeper` counts them so leaving one pops nothing.

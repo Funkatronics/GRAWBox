@@ -79,6 +79,28 @@ REX_HOOK_RAW(sub_826B4740) {
   grawbox::GuiNode(node, false);
 }
 
+// sub_826B2E90(widget) draws a widget's children; called from 0x826B93BC, the widget is a GUI screen
+// (vtable 0x820A45EC). Screens are told apart by the id at screen + 4, the same as GRAW 1's: the
+// HUD's three draw through play. The renderer's HUD layout leaves any other screen as the game
+// placed it: the training's report dialog (0x322D31F9, its Continue button made the whole frame
+// count as a menu) and its opening, before the buttons show.
+REX_EXTERN(__imp__sub_826B2E90);
+REX_HOOK_RAW(sub_826B2E90) {
+  if (static_cast<uint32_t>(ctx.lr) != 0x826B93BC) {
+    __imp__sub_826B2E90(ctx, base);
+    return;
+  }
+  // Restores the screen it was called in, should one screen ever draw another.
+  thread_local int current = -1;
+  const int outer = current;
+  const uint32_t id = Load32(base, ctx.r3.u32 + 4);
+  current = id == 0xB1676224 || id == 0x0D9413A9 || id == 0x5288795F ? 1 : 0;
+  grawbox::GuiScreen(current);
+  __imp__sub_826B2E90(ctx, base);
+  current = outer;
+  grawbox::GuiScreen(outer);
+}
+
 REX_EXTERN(__imp__sub_82591FA8);
 REX_HOOK_RAW(sub_82591FA8) {
   // SetVertexShaderConstantF(device, start, data, count) from sub_8237C410: the GUI's map.
