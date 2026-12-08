@@ -578,7 +578,7 @@ class HudEdges {
       bool any = false;
       for (uint32_t q = 0; q < n; ++q) {
         const Box& bx = boxes[q];
-        if (bx.x0 > 0 || bx.x1 < 1280) continue;
+        if (bx.x0 > 0 || bx.x1 < 1279) continue;  // as Bar: GRAW 2's span -1 to 1279
         for (uint32_t i = q * per; i < q * per + per; ++i) put(i, cx, Wide(get(i, cx), k));
         any = true;
         if (trace_)
@@ -659,6 +659,7 @@ class HudEdges {
         quads.insert(quads.end(), it->second.begin(), it->second.end());
       lines = Lines(quads);
     }
+    bool changed = false;
     for (uint32_t q = 0; q < n; ++q) {
       const Box& bx = boxes[q];
       float qs = shift;
@@ -681,12 +682,16 @@ class HudEdges {
         const float x = get(i, cx);
         put(i, cx, across ? Wide(x, k) : x + qs);
       }
+      changed = changed || across || qs != 0.0f;
       if (trace_)
         std::fprintf(trace_, "q %llu %u %d %d %d %d %.1f %d %d %d %d %d\n",
                      (unsigned long long)frame_index_, q, bx.x0, bx.x1, bx.y0, bx.y1,
                      across ? Wide(float(bx.x0), k) - bx.x0 : qs, across ? 1 : 0, g.x0, g.x1,
                      g.y0, g.y1);
     }
+    // Not a draw left as it was (all its moves 0): its bytes would match the game's own next frame
+    // and be taken for moved, and not placed again once its piece moves.
+    if (!changed) return {};
     Remember(base, {XXH3_64bits(v, bytes), std::move(boxes),
                     placed ? std::optional<Placed>(Placed{group, shift}) : std::nullopt, own,
                     placed_node, bytes, XXH3_64bits(v, stride), pre, frame_index_});
